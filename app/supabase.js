@@ -1,9 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 
-// ⚠️ Colle l'URL entre les guillemets
 const supabaseUrl = "https://dfpueqgpiwuahfcheqxn.supabase.co";
-
-// ⚠️ Colle la clé anon/public entre les guillemets (elle doit être longue !)
-const supabaseAnonKey = "COLLE_ICI_TA_CLE_ANON_PUBLIC_COMPLETE";
+const supabaseAnonKey = "sb_publishable_z9JgJv3vx3x9LN2rRNimJQ_bGmockui";
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
