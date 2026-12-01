@@ -1,4 +1,4 @@
-'use client';
+'use  client';
 import { useState } from 'react';
 import { supabase } from '../supabase';
 import { useRouter } from 'next/navigation';
