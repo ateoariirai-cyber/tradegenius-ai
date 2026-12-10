@@ -1,3 +1,5 @@
+export const dynamic = "force-dynamic";
+
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -34,15 +36,43 @@ export default function Dashboard() {
   const [solde, setSolde] = useState("");
   const [montant, setMontant] = useState("");
   
-  // Nouveaux états pour l'IA
   const [analyseIA, setAnalyseIA] = useState(null);
   const [loadingIA, setLoadingIA] = useState(false);
 
-   async function lancerAnalyse() {
+  async function charger() {
+    const s = await supabase.from("signals").select("*").order("created_at", { ascending: false }).limit(8);
+    setSignaux(s.data || []);
+    const b = await supabase.from("account_snapshots").select("*").order("created_at", { ascending: false }).limit(60);
+    setSoldes(b.data || []);
+    const w = await supabase.from("withdrawals").select("*").order("created_at", { ascending: false }).limit(20);
+    setRetraits(w.data || []);
+  }
+  
+  useEffect(() => {
+    supabase.auth.getSession()
+      .then(({ data: { session }, error }) => {
+        if (error) {
+          console.error("Erreur de session:", error);
+          router.replace("/");
+          return;
+        }
+        if (!session) {
+          router.replace("/");
+        } else {
+          setUser(session.user);
+          charger();
+        }
+      })
+      .catch((err) => {
+        console.error("Erreur inattendue:", err);
+        router.replace("/");
+      });
+  }, []);
+
+  async function lancerAnalyse() {
     setLoadingIA(true);
     setAnalyseIA(null);
     try {
-      // On choisit le symbole en fonction de l'onglet sélectionné
       const targetSymbol = symbole === "OANDA:XAUUSD" ? "XAUUSD" : "BTCUSD";
       
       const liveData = await fetchMarketPrice(targetSymbol);
