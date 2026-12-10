@@ -2,10 +2,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../supabase";
+import { fetchMarketPrice, fetchHistoricalData } from "../../lib/data-engine";
+import { calculateAllIndicators } from "../../lib/indicators-engine";
+import { orchestrateTradingCycle } from "../../lib/agents-engine";
 
-// ⚠️ REMPLACE CE LIEN PAR L'URL EXACTE DE LA PAGE DE RETRAIT DE TON ESPACE CLIENT XM
 const WITHDRAW_URL = "https://www.xm.com"; 
-const DEVISE = "€"; // adapte à la devise de ton compte
+const DEVISE = "€";
 const fmt = n => `${Number(n).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${DEVISE}`;
 
 function Chart({ symbol }) {
@@ -31,6 +33,10 @@ export default function Dashboard() {
   const [retraits, setRetraits] = useState([]);
   const [solde, setSolde] = useState("");
   const [montant, setMontant] = useState("");
+  
+  // Nouveaux états pour l'IA
+  const [analyseIA, setAnalyseIA] = useState(null);
+  const [loadingIA, setLoadingIA] = useState(false);
 
   async function charger() {
     const s = await supabase.from("signals").select("*").order("created_at", { ascending: false }).limit(8);
@@ -40,12 +46,48 @@ export default function Dashboard() {
     const w = await supabase.from("withdrawals").select("*").order("created_at", { ascending: false }).limit(20);
     setRetraits(w.data || []);
   }
+  
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       if (!data.session) router.replace("/");
       else { setUser(data.session.user); charger(); }
     });
   }, []);
+
+  async function lancerAnalyse() {
+    setLoadingIA(true);
+    setAnalyseIA(null);
+    try {
+      const liveData = await fetchMarketPrice('BTCUSD');
+      const historicalData = fetchHistoricalData('BTCUSD', '1h', 200);
+      const indicators = calculateAllIndicators(historicalData);
+
+      const marketDataWithIndicators = { ...liveData, indicators: indicators };
+      const cycleResult = await orchestrateTradingCycle(marketDataWithIndicators);
+
+      if (cycleResult.action === 'TRADE_READY') {
+        await supabase.from("signals").insert({
+          user_id: user.id,
+          symbol: liveData.symbol,
+          direction: cycleResult.signal,
+          reason: cycleResult.logs.join(" | ")
+        });
+        charger();
+      }
+
+      setAnalyseIA({
+        logs: cycleResult.logs,
+        action: cycleResult.action,
+        signal: cycleResult.signal
+      });
+
+    } catch (err) {
+      console.error(err);
+      setAnalyseIA({ error: "Erreur lors de l'analyse." });
+    } finally {
+      setLoadingIA(false);
+    }
+  }
 
   async function enregistrerSolde(e) {
     e.preventDefault();
@@ -83,15 +125,29 @@ export default function Dashboard() {
           <div className="chartbox"><Chart symbol={symbole} /></div>
         </section>
         <aside className="side">
+          
+          <section className="card">
+            <h2>🤖 Analyse de l'IA</h2>
+            <button onClick={lancerAnalyse} disabled={loadingIA} className="btn" style={{background: '#2563eb'}}>
+              {loadingIA ? '⏳ Analyse en cours...' : "Lancer l'Analyse"}
+            </button>
+            {analyseIA && analyseIA.error && <p className="mute" style={{color: 'red'}}>{analyseIA.error}</p>}
+            {analyseIA && analyseIA.logs && (
+              <div style={{ marginTop: '10px', fontSize: '12px', background: '#10181f', padding: '10px', borderRadius: '8px' }}>
+                {analyseIA.logs.map((log, i) => <p key={i} style={{margin: '4px 0', color: '#00ff00'}}>{"> "} {log}</p>)}
+              </div>
+            )}
+          </section>
+
           <section className="card">
             <h2>Mon compte</h2>
             <p className="big">{actuel !== undefined ? fmt(actuel) : "Solde non saisi"}</p>
-            <p className="mute">Profit du mois (retraits inclus) : {profitMois !== undefined ? fmt(profitMois) : "à calculer après 2 soldes dans le mois"}</p>
+            <p className="mute">Profit du mois : {profitMois !== undefined ? fmt(profitMois) : "En attente de 2 soldes"}</p>
             <form onSubmit={enregistrerSolde} className="row">
               <input inputMode="decimal" placeholder={`Solde actuel (${DEVISE})`} value={solde} onChange={e => setSolde(e.target.value)} />
               <button type="submit">Enregistrer</button>
             </form>
-            <a className="btn" href={WITHDRAW_URL} target="_blank" rel="noopener noreferrer">Demander un retrait chez le broker</a>
+            <a className="btn" href={WITHDRAW_URL} target="_blank" rel="noopener noreferrer">Demander un retrait</a>
             <form onSubmit={enregistrerRetrait} className="row">
               <input inputMode="decimal" placeholder={`Retrait effectué (${DEVISE})`} value={montant} onChange={e => setMontant(e.target.value)} />
               <button type="submit">Noter</button>
@@ -99,10 +155,11 @@ export default function Dashboard() {
             <h3>Historique des retraits</h3>
             {retraits.length === 0 ? <p className="mute">Aucun retrait noté.</p> : retraits.map(r => <p key={r.id} className="line">{new Date(r.created_at).toLocaleDateString("fr-FR")} · {fmt(r.amount)}</p>)}
           </section>
+
           <section className="card">
             <h2>Derniers signaux</h2>
-            {signaux.length === 0 ? <p className="mute">Aucun signal enregistré pour le moment.</p> : signaux.map(s => (
-              <p key={s.id} className="line"><b>{s.direction}</b> {s.symbol} · {new Date(s.created_at).toLocaleString("fr-FR")}<br /><span className="mute">{s.reason}</span></p>
+            {signaux.length === 0 ? <p className="mute">Aucun signal enregistré.</p> : signaux.map(s => (
+              <p key={s.id} className="line"><b>{s.direction}</b> {s.symbol} · {new Date(s.created_at).toLocaleString("fr-FR")}<br /><span className="mute" style={{fontSize: '11px'}}>{s.reason}</span></p>
             ))}
           </section>
         </aside>
