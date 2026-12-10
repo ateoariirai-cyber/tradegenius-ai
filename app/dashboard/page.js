@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "../../lib/supabase";
+import { supabase } from "../supabase";
 
 // ⚠️ REMPLACE CE LIEN PAR L'URL EXACTE DE LA PAGE DE RETRAIT DE TON ESPACE CLIENT XM
 const WITHDRAW_URL = "https://www.xm.com"; 
