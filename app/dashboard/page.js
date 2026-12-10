@@ -38,28 +38,15 @@ export default function Dashboard() {
   const [analyseIA, setAnalyseIA] = useState(null);
   const [loadingIA, setLoadingIA] = useState(false);
 
-  async function charger() {
-    const s = await supabase.from("signals").select("*").order("created_at", { ascending: false }).limit(8);
-    setSignaux(s.data || []);
-    const b = await supabase.from("account_snapshots").select("*").order("created_at", { ascending: false }).limit(60);
-    setSoldes(b.data || []);
-    const w = await supabase.from("withdrawals").select("*").order("created_at", { ascending: false }).limit(20);
-    setRetraits(w.data || []);
-  }
-  
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      if (!data.session) router.replace("/");
-      else { setUser(data.session.user); charger(); }
-    });
-  }, []);
-
-  async function lancerAnalyse() {
+   async function lancerAnalyse() {
     setLoadingIA(true);
     setAnalyseIA(null);
     try {
-      const liveData = await fetchMarketPrice('BTCUSD');
-      const historicalData = fetchHistoricalData('BTCUSD', '1h', 200);
+      // On choisit le symbole en fonction de l'onglet sélectionné
+      const targetSymbol = symbole === "OANDA:XAUUSD" ? "XAUUSD" : "BTCUSD";
+      
+      const liveData = await fetchMarketPrice(targetSymbol);
+      const historicalData = fetchHistoricalData(targetSymbol, '1h', 200);
       const indicators = calculateAllIndicators(historicalData);
 
       const marketDataWithIndicators = { ...liveData, indicators: indicators };
