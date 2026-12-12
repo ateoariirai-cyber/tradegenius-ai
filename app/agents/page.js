@@ -1,103 +1,55 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '../supabase';
+import { useEffect, useState } from 'react';
+import { supabase } from '@/lib/supabase';
 
 export default function AgentsPage() {
-  const [nomAgent, setNomAgent] = useState('');
-  const [typeAgent, setTypeAgent] = useState('');
-  const [paireMarche, setPaireMarche] = useState('');
-  const [timeFrame, setTimeFrame] = useState('');
-  const [listeAgents, setListeAgents] = useState([]);
-  const [erreur, setErreur] = useState('');
+  const [analyses, setAnalyses] = useState([]);
 
-  const chargerAgents = useCallback(async () => {
-    const { data, error } = await supabase
-      .from('agents_trading')
-      .select('*')
-      .order('cree_le', { ascending: false });
+  useEffect(() => {
+    const recupererAnalyses = async () => {
+      const { data, error } = await supabase
+        .from('analyses_agents')
+        .select('*')
+        .order('cree_le', { ascending: false })
+        .limit(10);
       
-    if (error) {
-      console.error("Erreur de chargement:", error.message);
-    } else {
-      setListeAgents(data || []);
-    }
+      if (error) {
+        console.error('Erreur :', error);
+      } else {
+        setAnalyses(data);
+      }
+    };
+
+    recupererAnalyses();
   }, []);
 
-    const creerAgent = async (e) => {
-    e.preventDefault();
-    setErreur('⏳ Connexion à Supabase en cours...');
-
-    try {
-      const { error } = await supabase.from('agents_trading').insert([
-        {
-          nom_agent: nomAgent,
-          type_agent: typeAgent,
-          paire_marche: paireMarche,
-          time_frame: timeFrame
-        }
-      ]);
-
-      if (error) {
-        setErreur("Erreur Supabase : " + error.message);
-        return;
-      }
-
-      // Si tout va bien :
-      setErreur(''); 
-      setNomAgent('');
-      setTypeAgent('');
-      setPaireMarche('');
-      setTimeFrame('');
-      chargerAgents();
-
-    } catch (err) {
-      // Si le code plante complètement, on affiche l'erreur
-      setErreur("Erreur critique : " + err.message);
-    }
-  };
-  useEffect(() => {
-    chargerAgents();
-  }, [chargerAgents]);
-
   return (
-    <main style={{ padding: '30px', maxWidth: '600px', margin: '0 auto', fontFamily: 'sans-serif' }}>
-      <h1>Mes Agents IA de Trading</h1>
-      
-      {erreur && <p style={{ color: 'red', background: '#ffebee', padding: '10px' }}>{erreur}</p>}
-
-      <form onSubmit={creerAgent} style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px' }}>
-        <div>
-          <label style={{ display: 'block', fontWeight: 'bold' }}>Nom de l'agent</label>
-          <input value={nomAgent} onChange={(e) => setNomAgent(e.target.value)} required style={{ width: '100%', padding: '8px' }} placeholder="Ex: Market Intelligence" />
+    <div style={{ minHeight: '100vh', backgroundColor: '#0f172a', color: 'white', padding: '2rem' }}>
+      <div style={{ maxWidth: '800px', margin: '0 auto' }}>
+        <h1 style={{ fontSize: '2rem', fontWeight: 'bold', marginBottom: '0.5rem' }}>
+          🤖 Order Flow — Surveillance
+        </h1>
+        <p style={{ color: '#94a3b8', marginBottom: '2rem' }}>XAUUSD • BTCUSD</p>
+        
+        <div style={{ backgroundColor: '#1e293b', borderRadius: '0.75rem', padding: '1.5rem' }}>
+          <h2 style={{ fontSize: '1.25rem', fontWeight: '600', marginBottom: '1rem' }}>
+            📊 Dernières analyses
+          </h2>
+          
+          {analyses.length === 0 ? (
+            <p style={{ color: '#94a3b8' }}>En attente de la première analyse...</p>
+          ) : (
+            analyses.map((a, i) => (
+              <div key={i} style={{ borderBottom: '1px solid #334155', padding: '1rem 0' }}>
+                <strong>{a.paire_marche}</strong> — {a.conclusion}
+                <p style={{ color: '#94a3b8', fontSize: '0.9rem', marginTop: '0.5rem' }}>
+                  {a.message}
+                </p>
+              </div>
+            ))
+          )}
         </div>
-        <div>
-          <label style={{ display: 'block', fontWeight: 'bold' }}>Type d'agent</label>
-          <input value={typeAgent} onChange={(e) => setTypeAgent(e.target.value)} required style={{ width: '100%', padding: '8px' }} placeholder="Ex: Analyste" />
-        </div>
-        <div>
-          <label style={{ display: 'block', fontWeight: 'bold' }}>Paire du marché</label>
-          <input value={paireMarche} onChange={(e) => setPaireMarche(e.target.value)} required style={{ width: '100%', padding: '8px' }} placeholder="Ex: XAUUSD" />
-        </div>
-        <div>
-          <label style={{ display: 'block', fontWeight: 'bold' }}>Time Frame</label>
-          <input value={timeFrame} onChange={(e) => setTimeFrame(e.target.value)} required style={{ width: '100%', padding: '8px' }} placeholder="Ex: H1" />
-        </div>
-        <button type="submit" style={{ padding: '10px', backgroundColor: '#0070f3', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}>
-          Créer l'agent IA
-        </button>
-      </form>
-
-      <h2>Liste de vos agents</h2>
-      {listeAgents.length === 0 ? (
-        <p>Aucun agent pour le moment.</p>
-      ) : (
-        listeAgents.map((agent) => (
-          <div key={agent.id} style={{ padding: '10px', border: '1px solid #ccc', borderRadius: '5px', marginBottom: '10px' }}>
-            <p style={{ margin: 0 }}><strong>{agent.nom_agent}</strong></p>
-            <small>{agent.type_agent} | {agent.paire_marche} | {agent.time_frame}</small>
-          </div>
-        ))
-      )}
-    </main>
+      </div>
+    </div>
   );
-        }
+}
