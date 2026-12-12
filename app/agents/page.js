@@ -119,4 +119,17 @@ export default function AgentsPage() {
             <p style={{ color: '#64748b' }}>En attente de la première analyse...</p>
           ) : (
             analyses.map((a, i) => (
-              <div
+              <div key={i} style={{ borderBottom: '1px solid #334155', padding: '0.875rem 0' }}>
+                <span style={{ fontWeight: '600' }}>{a.paire_marche}</span>
+                <p style={{ color: '#94a3b8', fontSize: '0.85rem', marginTop: '0.5rem' }}>
+                  {a.message}
+                </p>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
