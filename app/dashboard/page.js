@@ -1,3 +1,4 @@
+export const dynamic = "force-dynamic";
 
 "use client";
 import { useEffect, useRef, useState } from "react";
@@ -77,7 +78,7 @@ export default function Dashboard() {
       const targetSymbol = symbole === "OANDA:XAUUSD" ? "XAUUSD" : "BTCUSD";
       
       const liveData = await fetchMarketPrice(targetSymbol);
-      const historicalData = fetchHistoricalData(targetSymbol, '1h', 200);
+      const historicalData = fetchHistoricalData(targetSymbol, '1h', 50);
       const indicators = calculateAllIndicators(historicalData);
 
       const marketDataWithIndicators = { 
@@ -107,7 +108,7 @@ export default function Dashboard() {
 
     } catch (err) {
       console.error(err);
-      setAnalyseIA({ error: "Erreur lors de l'analyse." });
+      setAnalyseIA({ error: `❌ Erreur : ${err.message}` });
       setStatutIA('NO_TRADE');
     } finally {
       setLoadingIA(false);
