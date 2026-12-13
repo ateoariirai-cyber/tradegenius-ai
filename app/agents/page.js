@@ -1,135 +1,121 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { useState, useEffect, useCallback } from 'react';
+import { supabase } from '../supabase';
 
 export default function AgentsPage() {
-  const [analyses, setAnalyses] = useState([]);
-  const [chargement, setChargement] = useState(false);
-  const [journal, setJournal] = useState([]);
+  const [nomAgent, setNomAgent] = useState('');
+  const [typeAgent, setTypeAgent] = useState('');
+  const [paireMarche, setPaireMarche] = useState('');
+  const [timeFrame, setTimeFrame] = useState('');
+  const [listeAgents, setListeAgents] = useState([]);
+  const [erreur, setErreur] = useState('');
 
-  useEffect(() => {
-    recupererAnalyses();
+  const chargerAgents = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('agents_trading')
+      .select('*')
+      .order('cree_le', { ascending: false });
+      
+    if (error) {
+      console.error("Erreur de chargement:", error.message);
+    } else {
+      setListeAgents(data || []);
+    }
   }, []);
 
-  const recupererAnalyses = async () => {
-    const { data, error } = await supabase
-      .from('analyses_agents')
-      .select('*')
-      .order('cree_le', { ascending: false })
-      .limit(10);
-    
-    if (!error && data) {
-      setAnalyses(data);
-    }
-  };
+  const creerAgent = async (e) => {
+    e.preventDefault();
+    setErreur('');
 
-  const ajouterAuJournal = (message) => {
-    setJournal(prev => [...prev, { texte: message, heure: new Date().toLocaleTimeString() }]);
-  };
+    const { error } = await supabase.from('agents_trading').insert([
+      {
+        nom_agent: nomAgent,
+        type_agent: typeAgent,
+        paire_marche: paireMarche,
+        time_frame: timeFrame
+      }
+    ]);
 
-  const lancerAnalyse = async () => {
-    setChargement(true);
-    setJournal([]);
-    const paire = 'XAUUSD';
-    
-    ajouterAuJournal('🚀 Début de l\'analyse pour ' + paire);
-
-    const orderFlowResultat = {
-      conclusion: 'haussière',
-      message: 'Balayage de liquidité basse détecté',
-      entree: 2345.20,
-      stopLoss: 2344.45,
-      takeProfit: 2347.30
-    };
-
-    ajouterAuJournal('🤖 Order Flow : ' + orderFlowResultat.message);
-    ajouterAuJournal('🎯 Entrée : ' + orderFlowResultat.entree);
-    ajouterAuJournal('🛡️ Stop-Loss : ' + orderFlowResultat.stopLoss);
-    ajouterAuJournal('🏁 Take-Profit : ' + orderFlowResultat.takeProfit);
-
-    const nouvelleAnalyse = {
-      nom_agent: 'Order Flow',
-      paire_marche: paire,
-      conclusion: orderFlowResultat.conclusion,
-      message: orderFlowResultat.message,
-      cree_le: new Date().toISOString()
-    };
-
-    const { error } = await supabase.from('analyses_agents').insert([nouvelleAnalyse]);
-    if (!error) {
-      await recupererAnalyses();
-      ajouterAuJournal('✅ Analyse sauvegardée dans Supabase');
-    } else {
-      ajouterAuJournal('❌ Erreur de sauvegarde');
+    if (error) {
+      setErreur("Erreur lors de la création. Vérifie ta connexion.");
+      console.error(error);
+      return;
     }
 
-    setChargement(false);
+    setNomAgent('');
+    setTypeAgent('');
+    setPaireMarche('');
+    setTimeFrame('');
+    chargerAgents();
   };
+
+  useEffect(() => {
+    chargerAgents();
+  }, [chargerAgents]);
 
   return (
-    <div style={{ minHeight: '100vh', backgroundColor: '#0f172a', color: 'white', padding: '1.5rem' }}>
-      <div style={{ maxWidth: '900px', margin: '0 auto' }}>
-        <h1 style={{ fontSize: '1.75rem', fontWeight: 'bold', marginBottom: '0.5rem' }}>
-          🤖 TradeGenius AI — Agents
-        </h1>
-        <p style={{ color: '#94a3b8', marginBottom: '1.5rem' }}>XAUUSD • BTCUSD</p>
-        
-        <button
-          onClick={lancerAnalyse}
-          disabled={chargement}
-          style={{
-            backgroundColor: chargement ? '#475569' : '#10b981',
-            color: 'white',
-            border: 'none',
-            padding: '1rem 2rem',
-            fontSize: '1.1rem',
-            fontWeight: '600',
-            borderRadius: '0.5rem',
-            cursor: chargement ? 'not-allowed' : 'pointer',
-            marginBottom: '1.5rem',
-            width: '100%'
-          }}
-        >
-          {chargement ? '🤖 Analyse en cours...' : '🚀 Lancer l\'analyse'}
+    <main style={{ padding: '30px', maxWidth: '600px', margin: '0 auto', fontFamily: 'sans-serif' }}>
+      <h1>Mes Agents IA de Trading</h1>
+      
+      {erreur && <p style={{ color: 'red', background: '#ffebee', padding: '10px' }}>{erreur}</p>}
+
+      <form onSubmit={creerAgent} style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px' }}>
+        <div>
+          <label style={{ display: 'block', fontWeight: 'bold' }}>Nom de l'agent</label>
+          <input 
+            value={nomAgent} 
+            onChange={(e) => setNomAgent(e.target.value)} 
+            required 
+            style={{ width: '100%', padding: '8px' }}
+            placeholder="Ex: Market Intelligence"
+          />
+        </div>
+        <div>
+          <label style={{ display: 'block', fontWeight: 'bold' }}>Type d'agent</label>
+          <input 
+            value={typeAgent} 
+            onChange={(e) => setTypeAgent(e.target.value)} 
+            required 
+            style={{ width: '100%', padding: '8px' }}
+            placeholder="Ex: Analyste, Risk, Exécution..."
+          />
+        </div>
+        <div>
+          <label style={{ display: 'block', fontWeight: 'bold' }}>Paire du marché</label>
+          <input 
+            value={paireMarche} 
+            onChange={(e) => setPaireMarche(e.target.value)} 
+            required 
+            style={{ width: '100%', padding: '8px' }}
+            placeholder="Ex: XAUUSD"
+          />
+        </div>
+        <div>
+          <label style={{ display: 'block', fontWeight: 'bold' }}>Time Frame</label>
+          <input 
+            value={timeFrame} 
+            onChange={(e) => setTimeFrame(e.target.value)} 
+            required 
+            style={{ width: '100%', padding: '8px' }}
+            placeholder="Ex: H1, M15..."
+          />
+        </div>
+        <button type="submit" style={{ padding: '10px', backgroundColor: '#0070f3', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}>
+          Créer l'agent IA
         </button>
-        
-        <div style={{ backgroundColor: '#1e293b', borderRadius: '0.75rem', padding: '1.25rem', marginBottom: '1.5rem' }}>
-          <h2 style={{ fontSize: '1.1rem', fontWeight: '600', marginBottom: '1rem', color: '#6ee7b7' }}>
-            📋 Journal de bord
-          </h2>
-          <div style={{ fontFamily: 'monospace', fontSize: '0.85rem', lineHeight: '1.6', maxHeight: '300px', overflowY: 'auto' }}>
-            {journal.length === 0 ? (
-              <p style={{ color: '#64748b' }}>Cliquez sur lancer l'analyse...</p>
-            ) : (
-              journal.map((ligne, i) => (
-                <div key={i} style={{ color: '#cbd5e1', marginBottom: '0.25rem' }}>
-                  <span style={{ color: '#64748b', fontSize: '0.75rem' }}>[{ligne.heure}]</span> {ligne.texte}
-                </div>
-              ))
-            )}
+      </form>
+
+      <h2>Liste de vos agents</h2>
+      {listeAgents.length === 0 ? (
+        <p>Aucun agent pour le moment.</p>
+      ) : (
+        listeAgents.map((agent) => (
+          <div key={agent.id} style={{ padding: '10px', border: '1px solid #ccc', borderRadius: '5px', marginBottom: '10px' }}>
+            <p style={{ margin: 0 }}><strong>{agent.nom_agent}</strong></p>
+            <small>{agent.type_agent} | {agent.paire_marche} | {agent.time_frame}</small>
           </div>
-        </div>
-        
-        <div style={{ backgroundColor: '#1e293b', borderRadius: '0.75rem', padding: '1.25rem' }}>
-          <h2 style={{ fontSize: '1.1rem', fontWeight: '600', marginBottom: '1rem' }}>
-            📊 Historique des analyses
-          </h2>
-          
-          {analyses.length === 0 ? (
-            <p style={{ color: '#64748b' }}>En attente de la première analyse...</p>
-          ) : (
-            analyses.map((a, i) => (
-              <div key={i} style={{ borderBottom: '1px solid #334155', padding: '0.875rem 0' }}>
-                <span style={{ fontWeight: '600' }}>{a.paire_marche}</span>
-                <p style={{ color: '#94a3b8', fontSize: '0.85rem', marginTop: '0.5rem' }}>
-                  {a.message}
-                </p>
-              </div>
-            ))
-          )}
-        </div>
-      </div>
-    </div>
+        ))
+      )}
+    </main>
   );
 }
-
