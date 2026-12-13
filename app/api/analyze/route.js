@@ -10,13 +10,24 @@ export async function POST(req) {
       return NextResponse.json({ analysis: "❌ Erreur : Clé API Groq manquante sur Vercel." });
     }
 
+    // On prépare un résumé léger des données (pour éviter le "Request too large")
+    const marketSummary = {
+      symbol: marketData.symbol,
+      price: marketData.price,
+      trend: marketData.indicators?.trend,
+      rsi: marketData.indicators?.rsi14,
+      atr: marketData.indicators?.atr14,
+      ema20: marketData.indicators?.ema20,
+      ema50: marketData.indicators?.ema50,
+    };
+
     let prompt = "";
     if (agentId === 'market_intel') {
-      prompt = `Tu es le Market Intelligence Agent de TradeGenius. Analyse ces données : ${JSON.stringify(marketData)}. Rédige un rapport de 3 phrases maximum sur la tendance actuelle et la volatilité. Sois professionnel.`;
+      prompt = `Tu es le Market Intelligence Agent de TradeGenius. Analyse ce résumé de marché : ${JSON.stringify(marketSummary)}. Rédige un rapport de 3 phrases maximum sur la tendance actuelle et la volatilité. Sois professionnel.`;
     } else if (agentId === 'tech_analyst') {
-      prompt = `Tu es le Technical Analyst de TradeGenius. Voici les indicateurs : ${JSON.stringify(marketData.indicators)}. Fais une analyse technique en 3 phrases max (RSI, EMA, tendance). Sois précis.`;
+      prompt = `Tu es le Technical Analyst de TradeGenius. Voici les indicateurs : ${JSON.stringify(marketSummary)}. Fais une analyse technique en 3 phrases max (RSI, EMA, tendance). Sois précis.`;
     } else {
-      prompt = `Analyse ces données de marché : ${JSON.stringify(marketData)}.`;
+      prompt = `Analyse ce résumé de marché : ${JSON.stringify(marketSummary)}.`;
     }
 
     const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -26,7 +37,7 @@ export async function POST(req) {
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        model: "qwen/qwen3.8-27b", // Modèle gratuit et recommandé
+        model: "qwen/qwen3.8-27b",
         max_tokens: 150,
         messages: [{ role: "user", content: prompt }]
       })
