@@ -1,6 +1,6 @@
+"use client";
 export const dynamic = "force-dynamic";
 
-"use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../supabase";
