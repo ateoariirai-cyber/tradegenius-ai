@@ -1,6 +1,6 @@
-"use client";
 export const dynamic = "force-dynamic";
 
+"use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "../supabase";
@@ -38,6 +38,7 @@ export default function Dashboard() {
   
   const [analyseIA, setAnalyseIA] = useState(null);
   const [loadingIA, setLoadingIA] = useState(false);
+  const [statutIA, setStatutIA] = useState('IDLE');
 
   async function charger() {
     const s = await supabase.from("signals").select("*").order("created_at", { ascending: false }).limit(8);
@@ -71,15 +72,21 @@ export default function Dashboard() {
 
   async function lancerAnalyse() {
     setLoadingIA(true);
+    setStatutIA('LOADING');
     setAnalyseIA(null);
     try {
       const targetSymbol = symbole === "OANDA:XAUUSD" ? "XAUUSD" : "BTCUSD";
       
       const liveData = await fetchMarketPrice(targetSymbol);
-      const historicalData = fetchHistoricalData(targetSymbol, '1h', 200);
+      const historicalData = fetchHistoricalData(targetSymbol, '1h', 50);
       const indicators = calculateAllIndicators(historicalData);
 
-      const marketDataWithIndicators = { ...liveData, indicators: indicators };
+      const marketDataWithIndicators = { 
+        ...liveData, 
+        indicators: indicators,
+        candles: historicalData
+      };
+      
       const cycleResult = await orchestrateTradingCycle(marketDataWithIndicators);
 
       if (cycleResult.action === 'TRADE_READY') {
@@ -97,10 +104,12 @@ export default function Dashboard() {
         action: cycleResult.action,
         signal: cycleResult.signal
       });
+      setStatutIA(cycleResult.signal || 'NO_TRADE');
 
     } catch (err) {
       console.error(err);
       setAnalyseIA({ error: "Erreur lors de l'analyse." });
+      setStatutIA('NO_TRADE');
     } finally {
       setLoadingIA(false);
     }
@@ -144,7 +153,18 @@ export default function Dashboard() {
         <aside className="side">
           
           <section className="card">
-            <h2>🤖 Analyse de l'IA</h2>
+            <h2>🤖 Analyse de l'IA {statutIA !== 'IDLE' && (
+              <span style={{ 
+                padding: '2px 8px', 
+                borderRadius: '4px', 
+                fontSize: '12px',
+                backgroundColor: statutIA === 'BUY' ? '#28a745' : statutIA === 'SELL' ? '#dc3545' : statutIA === 'LOADING' ? '#ffc107' : '#6c757d',
+                color: 'white',
+                marginLeft: '10px'
+              }}>
+                {statutIA}
+              </span>
+            )}</h2>
             <button onClick={lancerAnalyse} disabled={loadingIA} className="btn" style={{background: '#2563eb'}}>
               {loadingIA ? '⏳ Analyse en cours...' : "Lancer l'Analyse"}
             </button>
