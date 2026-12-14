@@ -86,7 +86,8 @@ export default function Dashboard() {
       const targetSymbol = symbole === "OANDA:XAUUSD" ? "XAUUSD" : "BTCUSD";
       
       const liveData = await fetchMarketPrice(targetSymbol);
-      const historicalData = fetchHistoricalData(targetSymbol, '1h', 50);
+            const historicalData = normaliserBougies(await fetchHistoricalData(targetSymbol, '1h', 250));
+      const indicators = calculateAllIndicators(historicalData);
       if (indicators.error) throw new Error(`${indicators.error} (reçu : ${historicalData.length})`);
       const marketDataWithIndicators = { 
         ...liveData, 
