@@ -92,7 +92,8 @@ export default function Dashboard() {
       const marketDataWithIndicators = { 
         ...liveData, 
         indicators: indicators,
-        candles: historicalData
+        candles: historicalData,
+     accountBalance: soldes[0]?.balance 
       };
       
       const cycleResult = await orchestrateTradingCycle(marketDataWithIndicators);
