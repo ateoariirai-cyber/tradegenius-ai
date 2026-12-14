@@ -12,6 +12,14 @@ const WITHDRAW_URL = "https://www.xm.com";
 const DEVISE = "€";
 const fmt = n => `${Number(n).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${DEVISE}`;
 
+function normaliserBougies(raw) {
+  const arr = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : Array.isArray(raw?.candles) ? raw.candles : [];
+  return arr
+    .map((c) => Array.isArray(c)
+      ? { time: c[0], open: +c[1], high: +c[2], low: +c[3], close: +c[4] }
+      : { time: c.time ?? c.t, open: +c.open, high: +c.high, low: +c.low, close: +c.close })
+    .filter((c) => [c.open, c.high, c.low, c.close].every(Number.isFinite));
+}
 function Chart({ symbol }) {
   const ref = useRef(null);
   useEffect(() => {
@@ -79,8 +87,7 @@ export default function Dashboard() {
       
       const liveData = await fetchMarketPrice(targetSymbol);
       const historicalData = fetchHistoricalData(targetSymbol, '1h', 50);
-      const indicators = calculateAllIndicators(historicalData);
-
+      if (indicators.error) throw new Error(`${indicators.error} (reçu : ${historicalData.length})`);
       const marketDataWithIndicators = { 
         ...liveData, 
         indicators: indicators,
