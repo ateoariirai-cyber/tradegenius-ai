@@ -1,4 +1,4 @@
-'use client';
+'use client';export const dynamic = "force-dynamic";
 import { useState } from 'react';
 import { orchestrateTradingCycle } from '../../lib/agents-engine';
 import { calculateRiskAndLots } from '../../lib/risk-engine';
