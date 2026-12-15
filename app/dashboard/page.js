@@ -84,9 +84,9 @@ export default function Dashboard() {
       const liveData = await fetchMarketPrice(targetSymbol);
       
       // --- MULTI-TIMEFRAME : M15, M5, M1 (avec await) ---
-      const candlesM15 = await fetchHistoricalData(targetSymbol, '15m', 50);
-      const candlesM5 = await fetchHistoricalData(targetSymbol, '5m', 50);
-      const candlesM1 = await fetchHistoricalData(targetSymbol, '1m', 50);
+      const candlesM15 = await fetchHistoricalData(targetSymbol, '15m',200);
+      const candlesM5 = await fetchHistoricalData(targetSymbol, '5m', 200);
+      const candlesM1 = await fetchHistoricalData(targetSymbol, '1m',200);
       
       // Les indicateurs sont calculés sur les bougies M5
       const indicators = calculateAllIndicators(candlesM5);
