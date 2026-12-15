@@ -88,8 +88,8 @@ export default function Dashboard() {
           user_id: user.id,
           symbol: liveData.symbol,
           direction: cycleResult.signal,
-          reason: cycleResult.logs ? cycleResult.logs.join(" | ") : "Analyse sans logs",
-          tp: cycleResult.tp
+                   reason: cycleResult.logs.join(" | "),
+          status: "signal_only"
         });
         charger();
       }
