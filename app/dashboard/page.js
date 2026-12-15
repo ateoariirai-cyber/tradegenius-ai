@@ -12,15 +12,6 @@ const WITHDRAW_URL = "https://www.xm.com";
 const DEVISE = "€";
 const fmt = n => `${Number(n).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${DEVISE}`;
 
-function normaliserBougies(raw) {
-  const arr = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : Array.isArray(raw?.candles) ? raw.candles : [];
-  return arr
-    .map((c) => Array.isArray(c)
-      ? { time: c[0], open: +c[1], high: +c[2], low: +c[3], close: +c[4], volume: Number(c[5]) || 0 }
-      : { time: c.time ?? c.t, open: +c.open, high: +c.high, low: +c.low, close: +c.close,
-          volume: Number(c.volume ?? c.v ?? c.tick_volume ?? c.tickVolume) || 0 })
-    .filter((c) => [c.open, c.high, c.low, c.close].every(Number.isFinite));
-}
 function Chart({ symbol }) {
   const ref = useRef(null);
   useEffect(() => {
@@ -50,12 +41,16 @@ export default function Dashboard() {
   const [statutIA, setStatutIA] = useState('IDLE');
 
   async function charger() {
-    const s = await supabase.from("signals").select("*").order("created_at", { ascending: false }).limit(8);
-    setSignaux(s.data || []);
-    const b = await supabase.from("account_snapshots").select("*").order("created_at", { ascending: false }).limit(60);
-    setSoldes(b.data || []);
-    const w = await supabase.from("withdrawals").select("*").order("created_at", { ascending: false }).limit(20);
-    setRetraits(w.data || []);
+    try {
+      const s = await supabase.from("signals").select("*").order("created_at", { ascending: false }).limit(8);
+      setSignaux(s.data || []);
+      const b = await supabase.from("account_snapshots").select("*").order("created_at", { ascending: false }).limit(60);
+      setSoldes(b.data || []);
+      const w = await supabase.from("withdrawals").select("*").order("created_at", { ascending: false }).limit(20);
+      setRetraits(w.data || []);
+    } catch (e) {
+      console.error("Erreur de chargement:", e);
+    }
   }
   
   useEffect(() => {
@@ -87,14 +82,22 @@ export default function Dashboard() {
       const targetSymbol = symbole === "OANDA:XAUUSD" ? "XAUUSD" : "BTCUSD";
       
       const liveData = await fetchMarketPrice(targetSymbol);
-            const historicalData = normaliserBougies(await fetchHistoricalData(targetSymbol, '1h', 250));
-      const indicators = calculateAllIndicators(historicalData);
-      if (indicators.error) throw new Error(`${indicators.error} (reçu : ${historicalData.length})`);
+      
+      // --- MULTI-TIMEFRAME : M15, M5, M1 ---
+      const candlesM15 = fetchHistoricalData(targetSymbol, '15m', 50);
+      const candlesM5 = fetchHistoricalData(targetSymbol, '5m', 50);
+      const candlesM1 = fetchHistoricalData(targetSymbol, '1m', 50);
+      
+      // Les indicateurs sont calculés sur les bougies M5
+      const indicators = calculateAllIndicators(candlesM5);
+
       const marketDataWithIndicators = { 
         ...liveData, 
         indicators: indicators,
-        candles: historicalData,
-     accountBalance: soldes[0]?.balance 
+        candles: candlesM5,
+        candlesM15: candlesM15,
+        candlesM5: candlesM5,
+        candlesM1: candlesM1
       };
       
       const cycleResult = await orchestrateTradingCycle(marketDataWithIndicators);
@@ -104,13 +107,13 @@ export default function Dashboard() {
           user_id: user.id,
           symbol: liveData.symbol,
           direction: cycleResult.signal,
-          reason: cycleResult.logs.join(" | ")
+          reason: cycleResult.logs ? cycleResult.logs.join(" | ") : "Analyse sans logs"
         });
         charger();
       }
 
       setAnalyseIA({
-        logs: cycleResult.logs,
+        logs: Array.isArray(cycleResult.logs) ? cycleResult.logs : [],
         action: cycleResult.action,
         signal: cycleResult.signal
       });
@@ -179,7 +182,7 @@ export default function Dashboard() {
               {loadingIA ? '⏳ Analyse en cours...' : "Lancer l'Analyse"}
             </button>
             {analyseIA && analyseIA.error && <p className="mute" style={{color: 'red'}}>{analyseIA.error}</p>}
-            {analyseIA && analyseIA.logs && (
+            {analyseIA && Array.isArray(analyseIA.logs) && analyseIA.logs.length > 0 && (
               <div style={{ marginTop: '10px', fontSize: '12px', background: '#10181f', padding: '10px', borderRadius: '8px' }}>
                 {analyseIA.logs.map((log, i) => <p key={i} style={{margin: '4px 0', color: '#00ff00'}}>{"> "} {log}</p>)}
               </div>
