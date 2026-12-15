@@ -35,7 +35,6 @@ export default function Dashboard() {
   const [retraits, setRetraits] = useState([]);
   const [solde, setSolde] = useState("");
   const [montant, setMontant] = useState("");
-  
   const [analyseIA, setAnalyseIA] = useState(null);
   const [loadingIA, setLoadingIA] = useState(false);
   const [statutIA, setStatutIA] = useState('IDLE');
@@ -56,22 +55,11 @@ export default function Dashboard() {
   useEffect(() => {
     supabase.auth.getSession()
       .then(({ data: { session }, error }) => {
-        if (error) {
-          console.error("Erreur de session:", error);
-          router.replace("/");
-          return;
-        }
-        if (!session) {
-          router.replace("/");
-        } else {
-          setUser(session.user);
-          charger();
-        }
+        if (error) { router.replace("/"); return; }
+        if (!session) { router.replace("/"); } 
+        else { setUser(session.user); charger(); }
       })
-      .catch((err) => {
-        console.error("Erreur inattendue:", err);
-        router.replace("/");
-      });
+      .catch(() => router.replace("/"));
   }, []);
 
   async function lancerAnalyse() {
@@ -80,24 +68,17 @@ export default function Dashboard() {
     setAnalyseIA(null);
     try {
       const targetSymbol = symbole === "OANDA:XAUUSD" ? "XAUUSD" : "BTCUSD";
-      
       const liveData = await fetchMarketPrice(targetSymbol);
       
-      // --- MULTI-TIMEFRAME : M15, M5, M1 (avec await) ---
-      const candlesM15 = await fetchHistoricalData(targetSymbol, '15m',200);
+      const candlesM15 = await fetchHistoricalData(targetSymbol, '15m', 200);
       const candlesM5 = await fetchHistoricalData(targetSymbol, '5m', 200);
-      const candlesM1 = await fetchHistoricalData(targetSymbol, '1m',200);
+      const candlesM1 = await fetchHistoricalData(targetSymbol, '1m', 200);
       
-      // Les indicateurs sont calculés sur les bougies M5
       const indicators = calculateAllIndicators(candlesM5);
 
       const marketDataWithIndicators = { 
-        ...liveData, 
-        indicators: indicators,
-        candles: candlesM5,
-        candlesM15: candlesM15,
-        candlesM5: candlesM5,
-        candlesM1: candlesM1
+        ...liveData, indicators, candles: candlesM5,
+        candlesM15, candlesM5, candlesM1
       };
       
       const cycleResult = await orchestrateTradingCycle(marketDataWithIndicators);
@@ -107,7 +88,8 @@ export default function Dashboard() {
           user_id: user.id,
           symbol: liveData.symbol,
           direction: cycleResult.signal,
-          reason: cycleResult.logs ? cycleResult.logs.join(" | ") : "Analyse sans logs"
+          reason: cycleResult.logs ? cycleResult.logs.join(" | ") : "Analyse sans logs",
+          tp: cycleResult.tp
         });
         charger();
       }
@@ -164,19 +146,11 @@ export default function Dashboard() {
           <div className="chartbox"><Chart symbol={symbole} /></div>
         </section>
         <aside className="side">
-          
           <section className="card">
             <h2>🤖 Analyse de l'IA {statutIA !== 'IDLE' && (
-              <span style={{ 
-                padding: '2px 8px', 
-                borderRadius: '4px', 
-                fontSize: '12px',
+              <span style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '12px',
                 backgroundColor: statutIA === 'BUY' ? '#28a745' : statutIA === 'SELL' ? '#dc3545' : statutIA === 'LOADING' ? '#ffc107' : '#6c757d',
-                color: 'white',
-                marginLeft: '10px'
-              }}>
-                {statutIA}
-              </span>
+                color: 'white', marginLeft: '10px' }}>{statutIA}</span>
             )}</h2>
             <button onClick={lancerAnalyse} disabled={loadingIA} className="btn" style={{background: '#2563eb'}}>
               {loadingIA ? '⏳ Analyse en cours...' : "Lancer l'Analyse"}
