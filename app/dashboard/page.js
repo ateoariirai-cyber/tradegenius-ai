@@ -12,6 +12,16 @@ const WITHDRAW_URL = "https://www.xm.com";
 const DEVISE = "€";
 const fmt = n => `${Number(n).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${DEVISE}`;
 
+function normaliserBougies(raw) {
+  const arr = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : Array.isArray(raw?.candles) ? raw.candles : [];
+  return arr
+    .map((c) => Array.isArray(c)
+      ? { time: c[0], open: +c[1], high: +c[2], low: +c[3], close: +c[4], volume: Number(c[5]) || 0 }
+      : { time: c.time ?? c.t, open: +c.open, high: +c.high, low: +c.low, close: +c.close,
+          volume: Number(c.volume ?? c.v ?? c.tick_volume ?? c.tickVolume) || 0 })
+    .filter((c) => [c.open, c.high, c.low, c.close].every(Number.isFinite));
+}
+
 function Chart({ symbol }) {
   const ref = useRef(null);
   useEffect(() => {
@@ -39,15 +49,35 @@ export default function Dashboard() {
   const [loadingIA, setLoadingIA] = useState(false);
   const [statutIA, setStatutIA] = useState('IDLE');
 
-function normaliserBougies(raw) {
-  const arr = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : Array.isArray(raw?.candles) ? raw.candles : [];
-  return arr
-    .map((c) => Array.isArray(c)
-      ? { time: c[0], open: +c[1], high: +c[2], low: +c[3], close: +c[4], volume: Number(c[5]) || 0 }
-      : { time: c.time ?? c.t, open: +c.open, high: +c.high, low: +c.low, close: +c.close,
-          volume: Number(c.volume ?? c.v ?? c.tick_volume ?? c.tickVolume) || 0 })
-    .filter((c) => [c.open, c.high, c.low, c.close].every(Number.isFinite));
-}
+  async function charger() {
+    const s = await supabase.from("signals").select("*").order("created_at", { ascending: false }).limit(8);
+    setSignaux(s.data || []);
+    const b = await supabase.from("account_snapshots").select("*").order("created_at", { ascending: false }).limit(60);
+    setSoldes(b.data || []);
+    const w = await supabase.from("withdrawals").select("*").order("created_at", { ascending: false }).limit(20);
+    setRetraits(w.data || []);
+  }
+
+  useEffect(() => {
+    supabase.auth.getSession()
+      .then(({ data: { session }, error }) => {
+        if (error) {
+          console.error("Erreur de session:", error);
+          router.replace("/");
+          return;
+        }
+        if (!session) {
+          router.replace("/");
+        } else {
+          setUser(session.user);
+          charger();
+        }
+      })
+      .catch((err) => {
+        console.error("Erreur inattendue:", err);
+        router.replace("/");
+      });
+  }, []);
 
   async function lancerAnalyse() {
     setLoadingIA(true);
@@ -106,6 +136,7 @@ function normaliserBougies(raw) {
       setLoadingIA(false);
     }
   }
+
   async function enregistrerSolde(e) {
     e.preventDefault();
     if (!solde) return;
