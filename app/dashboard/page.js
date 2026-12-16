@@ -12,55 +12,15 @@ const WITHDRAW_URL = "https://www.xm.com";
 const DEVISE = "€";
 const fmt = n => `${Number(n).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${DEVISE}`;
 
-function Chart({ symbol }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    if (!ref.current) return;
-    ref.current.innerHTML = '<div class="tradingview-widget-container__widget" style="height:100%;width:100%"></div>';
-    const s = document.createElement("script");
-    s.src = "https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js";
-    s.async = true;
-    s.innerHTML = JSON.stringify({ autosize: true, symbol, interval: "15", timezone: "Europe/Paris", theme: "dark", locale: "fr", allow_symbol_change: false });
-    ref.current.appendChild(s);
-  }, [symbol]);
-  return <div ref={ref} className="tradingview-widget-container" style={{ height: "100%", width: "100%" }} />;
+function normaliserBougies(raw) {
+  const arr = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : Array.isArray(raw?.candles) ? raw.candles : [];
+  return arr
+    .map((c) => Array.isArray(c)
+      ? { time: c[0], open: +c[1], high: +c[2], low: +c[3], close: +c[4], volume: Number(c[5]) || 0 }
+      : { time: c.time ?? c.t, open: +c.open, high: +c.high, low: +c.low, close: +c.close,
+          volume: Number(c.volume ?? c.v ?? c.tick_volume ?? c.tickVolume) || 0 })
+    .filter((c) => [c.open, c.high, c.low, c.close].every(Number.isFinite));
 }
-
-export default function Dashboard() {
-  const router = useRouter();
-  const [user, setUser] = useState(null);
-  const [symbole, setSymbole] = useState("OANDA:XAUUSD");
-  const [signaux, setSignaux] = useState([]);
-  const [soldes, setSoldes] = useState([]);
-  const [retraits, setRetraits] = useState([]);
-  const [solde, setSolde] = useState("");
-  const [montant, setMontant] = useState("");
-  const [analyseIA, setAnalyseIA] = useState(null);
-  const [loadingIA, setLoadingIA] = useState(false);
-  const [statutIA, setStatutIA] = useState('IDLE');
-
-  async function charger() {
-    try {
-      const s = await supabase.from("signals").select("*").order("created_at", { ascending: false }).limit(8);
-      setSignaux(s.data || []);
-      const b = await supabase.from("account_snapshots").select("*").order("created_at", { ascending: false }).limit(60);
-      setSoldes(b.data || []);
-      const w = await supabase.from("withdrawals").select("*").order("created_at", { ascending: false }).limit(20);
-      setRetraits(w.data || []);
-    } catch (e) {
-      console.error("Erreur de chargement:", e);
-    }
-  }
-  
-  useEffect(() => {
-    supabase.auth.getSession()
-      .then(({ data: { session }, error }) => {
-        if (error) { router.replace("/"); return; }
-        if (!session) { router.replace("/"); } 
-        else { setUser(session.user); charger(); }
-      })
-      .catch(() => router.replace("/"));
-  }, []);
 
   async function lancerAnalyse() {
     setLoadingIA(true);
@@ -68,19 +28,29 @@ export default function Dashboard() {
     setAnalyseIA(null);
     try {
       const targetSymbol = symbole === "OANDA:XAUUSD" ? "XAUUSD" : "BTCUSD";
-      const liveData = await fetchMarketPrice(targetSymbol);
-      
-      const candlesM15 = await fetchHistoricalData(targetSymbol, '15m', 200);
-      const candlesM5 = await fetchHistoricalData(targetSymbol, '5m', 200);
-      const candlesM1 = await fetchHistoricalData(targetSymbol, '1m', 200);
-      
-      const indicators = calculateAllIndicators(candlesM5);
 
-      const marketDataWithIndicators = { 
-        ...liveData, indicators, candles: candlesM5,
-        candlesM15, candlesM5, candlesM1
+      const liveData = await fetchMarketPrice(targetSymbol);
+      if (liveData.status !== 'LIVE') {
+        throw new Error(`Données non fiables pour ${targetSymbol} (${liveData.status}) : ${liveData.error || "source réelle absente"}`);
+      }
+
+      const [h1, m15, m5, m1] = await Promise.all(
+        ['1h', '15m', '5m', '1m'].map((tf) => fetchHistoricalData(targetSymbol, tf, 250))
+      );
+      const historicalData = normaliserBougies(h1);
+      const indicators = calculateAllIndicators(historicalData);
+      if (indicators.error) throw new Error(`${indicators.error} (reçu : ${historicalData.length})`);
+
+      const marketDataWithIndicators = {
+        ...liveData,
+        indicators: indicators,
+        candles: historicalData,
+        candlesM15: normaliserBougies(m15),
+        candlesM5: normaliserBougies(m5),
+        candlesM1: normaliserBougies(m1),
+        accountBalance: soldes[0]?.balance
       };
-      
+
       const cycleResult = await orchestrateTradingCycle(marketDataWithIndicators);
 
       if (cycleResult.action === 'TRADE_READY') {
@@ -88,14 +58,14 @@ export default function Dashboard() {
           user_id: user.id,
           symbol: liveData.symbol,
           direction: cycleResult.signal,
-                   reason: cycleResult.logs.join(" | "),
+          reason: cycleResult.logs.join(" | "),
           status: "signal_only"
         });
         charger();
       }
 
       setAnalyseIA({
-        logs: Array.isArray(cycleResult.logs) ? cycleResult.logs : [],
+        logs: cycleResult.logs,
         action: cycleResult.action,
         signal: cycleResult.signal
       });
