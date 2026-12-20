@@ -1,32 +1,19 @@
 "use client";
 export const dynamic = "force-dynamic";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "../supabase";
+import { supabase } from "@/lib/supabase";
 
 const WITHDRAW_URL = "https://www.xm.com";
 const DEVISE = "€";
 const fmt = n => `${Number(n).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${DEVISE}`;
 
-// 📊 Composant Graphique simplifié
-function ChartCard({ titre, type = "line", hauteur = "140px", couleur = "#00ffff" }) {
-  return (
-    <div className="chart-card">
-      <p className="chart-title">{titre}</p>
-      <div className="chart-placeholder" style={{ height: hauteur }}>
-        <div className={`chart-demo ${type}`} style={{ color: couleur }}></div>
-      </div>
-    </div>
-  );
-}
-
-// 📋 Données des agents
 const AGENTS = [
   { id: "0", nom: "Risk Guardian", statut: "online", desc: "Sécurité & Veto" },
   { id: "0.5", nom: "Data Engine", statut: "online", desc: "Données temps réel" },
-  { id: "1", nom: "News Intelligence", statut: "idle", desc: "Annonces éco" },
-  { id: "2", nom: "Liquidity Hunter", statut: "online", desc: "Balayages" },
+  { id: "1", nom: "News Intelligence", statut: "idle", desc: "Annonces économiques" },
+  { id: "2", nom: "Liquidity Hunter", statut: "online", desc: "Balayages de liquidité" },
   { id: "3", nom: "Volume Sniper", statut: "busy", desc: "Profil & absorption" },
   { id: "4", nom: "Market Intel", statut: "online", desc: "Structure & tendance" },
   { id: "5", nom: "Order Flow", statut: "idle", desc: "Deltas & exécutions" },
@@ -34,7 +21,7 @@ const AGENTS = [
   { id: "7", nom: "Retest M1", statut: "idle", desc: "Confirmation M1" },
 ];
 
-export default function FuturisticDashboard() {
+export default function Dashboard() {
   const router = useRouter();
   const [user, setUser] = useState(null);
   const [solde, setSolde] = useState("");
@@ -91,7 +78,6 @@ export default function FuturisticDashboard() {
     <div className="futur-wrap">
       <style>{styleFuturiste}</style>
       
-      {/* 🔝 EN-TÊTE */}
       <header className="futur-header">
         <div className="header-left">
           <h1 className="logo">TRADEGENIUS <span>AI</span></h1>
@@ -117,7 +103,6 @@ export default function FuturisticDashboard() {
 
       <div className="futur-grid">
         
-        {/* 📌 COLONNE GAUCHE — AGENTS & INFOS SYSTÈME */}
         <aside className="side-left">
           <div className="panel-glow">
             <h3 className="panel-title">🤖 AGENTS ACTIFS</h3>
@@ -165,7 +150,6 @@ export default function FuturisticDashboard() {
           </div>
         </aside>
 
-        {/* 📈 COLONNE CENTRALE — GRAPHIQUES PRINCIPAUX */}
         <main className="main-charts">
           <div className="panel-glow full-height">
             <div className="chart-header-bar">
@@ -178,42 +162,51 @@ export default function FuturisticDashboard() {
               </div>
             </div>
             <div className="main-chart-zone">
-              <ChartCard titre="PRIX & VOLUME" type="candles" hauteur="260px" couleur="#00ffff" />
+              <div className="chart-card">
+                <p className="chart-title">PRIX & VOLUME</p>
+                <div className="chart-placeholder" style={{height: '260px'}}></div>
+              </div>
             </div>
           </div>
 
           <div className="grid-duo">
             <div className="panel-glow">
-              <ChartCard titre="VOLUME PROFIL" type="area" couleur="#22ff66" />
+              <p className="chart-title">VOLUME PROFIL</p>
+              <div className="chart-placeholder"></div>
             </div>
             <div className="panel-glow">
-              <ChartCard titre="ORDER FLOW / CVD" type="bar" couleur="#ffcc00" />
+              <p className="chart-title">ORDER FLOW / CVD</p>
+              <div className="chart-placeholder"></div>
             </div>
           </div>
 
           <div className="grid-trio">
             <div className="panel-glow">
-              <ChartCard titre="RSI / MOMENTUM" type="line" couleur="#ff4488" />
+              <p className="chart-title">RSI / MOMENTUM</p>
+              <div className="chart-placeholder"></div>
             </div>
             <div className="panel-glow">
-              <ChartCard titre="LIQUIDITÉS" type="line" couleur="#00aaff" />
+              <p className="chart-title">LIQUIDITÉS</p>
+              <div className="chart-placeholder"></div>
             </div>
             <div className="panel-glow">
-              <ChartCard titre="TENDANCE" type="area" couleur="#8844ff" />
+              <p className="chart-title">TENDANCE</p>
+              <div className="chart-placeholder"></div>
             </div>
           </div>
 
           <div className="grid-duo">
             <div className="panel-glow">
-              <ChartCard titre="PROFIT / RISQUE" type="bar" couleur="#00ffff" />
+              <p className="chart-title">PROFIT / RISQUE</p>
+              <div className="chart-placeholder"></div>
             </div>
             <div className="panel-glow">
-              <ChartCard titre="HISTORIQUE PERFORMANCE" type="area" couleur="#22ff66" />
+              <p className="chart-title">HISTORIQUE PERFORMANCE</p>
+              <div className="chart-placeholder"></div>
             </div>
           </div>
         </main>
 
-        {/* 📌 COLONNE DROITE — CONTRÔLES & ZONES */}
         <aside className="side-right">
           <div className="panel-glow accent-cyan">
             <h3 className="panel-title">📍 ZONES CLÉS</h3>
@@ -266,7 +259,6 @@ export default function FuturisticDashboard() {
   );
 }
 
-// 🎨 STYLE FUTURISTE COMPLET
 const styleFuturiste = `
 * { box-sizing: border-box; margin: 0; padding: 0; }
 .futur-wrap { 
@@ -277,11 +269,12 @@ const styleFuturiste = `
   padding: 16px;
 }
 
-/* EN-TÊTE */
 .futur-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   background: rgba(0, 20, 40, 0.7);
   border: 1px solid rgba(0, 255, 255, 0.15);
   border-radius: 12px;
@@ -305,7 +298,7 @@ const styleFuturiste = `
   margin-left: 12px;
   border: 1px solid rgba(34,255,102,0.2);
 }
-.header-center { display: flex; gap: 16px; }
+.header-center { display: flex; gap: 16px; flex-wrap: wrap; }
 .price-ticker {
   display: flex;
   align-items: center;
@@ -331,7 +324,6 @@ const styleFuturiste = `
 }
 .btn-exit:hover { background: rgba(255,68,68,0.25); }
 
-/* GRILLE PRINCIPALE */
 .futur-grid {
   display: grid;
   grid-template-columns: 260px 1fr 280px;
@@ -340,7 +332,6 @@ const styleFuturiste = `
 .side-left, .side-right { display: flex; flex-direction: column; gap: 16px; }
 .main-charts { display: flex; flex-direction: column; gap: 16px; }
 
-/* PANNEAU LUMINEUX */
 .panel-glow {
   background: rgba(0, 20, 40, 0.4);
   border: 1px solid rgba(0, 255, 255, 0.12);
@@ -357,12 +348,8 @@ const styleFuturiste = `
   margin-bottom: 12px; 
   font-weight: 600;
   letter-spacing: 0.5px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
-/* AGENTS */
 .agents-list { display: flex; flex-direction: column; gap: 8px; }
 .agent-item {
   display: flex;
@@ -389,12 +376,16 @@ const styleFuturiste = `
 .agent-dot.idle { background: #444; animation: none; }
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
 
-/* SOLDE */
 .solde-grand { font-size: 26px; font-weight: 800; color: #00ffff; margin: 6px 0 12px; text-shadow: 0 0 6px rgba(0,255,255,0.3); }
-.mini-form { display: flex; gap: 6px; }
+.mini-form { display: flex; gap: 6px; margin: 10px 0; }
 .mini-form input { 
   flex:1; background: rgba(0,0,0,0.3); border: 1px solid #223; 
   border-radius: 4px; padding: 6px 8px; color: #eef; font-size: 13px;
 }
 .mini-form button { 
   background: #00ffff; color: #000; border: none; 
+  border-radius: 4px; padding: 6px 10px; cursor: pointer; font-weight: bold;
+}
+.btn-block {
+  display: block; text-align: center;
+  background: #3fc3a8; color: #050f19; font-weight: bold;
