@@ -317,3 +317,270 @@
   gap: 12px;
   margin-top: 10px;
 }
+/* =========================================================
+   COMPLÉMENTS GRILLE & COMPOSANTS DASHBOARD-IA
+   ========================================================= */
+.dia-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dia-live-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #00e6a8;
+  box-shadow: 0 0 10px #00e6a8;
+}
+.dia-title {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #5ee7ff;
+  text-shadow: 0 0 12px rgba(94, 231, 255, 0.6);
+  margin: 0;
+}
+.dia-badge-live {
+  font-size: 10px;
+  padding: 3px 8px;
+  border-radius: 99px;
+  border: 1px solid rgba(94, 231, 255, 0.4);
+  color: #5ee7ff;
+}
+.dia-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dia-select {
+  background: #061326;
+  color: #dceeff;
+  border: 1px solid rgba(94, 231, 255, 0.35);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-weight: 700;
+}
+.dia-btn-primary {
+  background: linear-gradient(90deg, #00d4ff, #7b2ff7);
+  border: none;
+  border-radius: 10px;
+  padding: 10px 18px;
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 0 18px rgba(94, 231, 255, 0.5);
+}
+.dia-btn-primary:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* Métriques en ligne */
+.dia-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+  margin: 12px 0;
+}
+.dia-metric-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Grille principale 3 colonnes */
+.dia-grid {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr) 360px;
+  gap: 14px;
+  align-items: start;
+}
+.dia-left,
+.dia-center,
+.dia-right {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* Panneaux */
+.dia-panel {
+  background: rgba(3, 12, 28, 0.82);
+  border: 1px solid rgba(94, 231, 255, 0.22);
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: 0 0 20px rgba(94, 231, 255, 0.06) inset;
+}
+.dia-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.dia-panel-title {
+  font-size: 11px;
+  color: #6f9cc4;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-bottom: 6px;
+}
+.dia-price-tag {
+  font-size: 12px;
+  color: #5ee7ff;
+  font-weight: 700;
+}
+.dia-count-badge {
+  background: rgba(94, 231, 255, 0.15);
+  border: 1px solid rgba(94, 231, 255, 0.4);
+  color: #5ee7ff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+/* Radar / Volume / Risque */
+.dia-radar-wrap {
+  display: flex;
+  justify-content: center;
+}
+.dia-radar-svg {
+  width: 100%;
+  max-width: 190px;
+  height: 175px;
+  display: block;
+}
+.dia-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 85px;
+}
+.dia-bar {
+  flex: 1;
+  border-radius: 3px 3px 0 0;
+}
+.dia-risk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+.dia-risk-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: #9fc3e0;
+}
+
+/* Graphiques */
+.dia-chart-box {
+  height: 240px;
+  background: rgba(0, 12, 30, 0.65);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 6px;
+}
+.dia-chart-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.dia-subchart {
+  height: 105px;
+  background: rgba(0, 12, 30, 0.55);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+/* Les 9 agents */
+.dia-agents-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 680px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.dia-agent-card {
+  background: rgba(4, 15, 34, 0.9);
+  border: 1px solid rgba(94, 231, 255, 0.18);
+  border-radius: 10px;
+  padding: 9px 10px;
+}
+.dia-agent-card.dia-agent-veto {
+  border-color: rgba(255, 95, 158, 0.6);
+}
+.dia-agent-card.dia-agent-ok {
+  border-color: rgba(0, 230, 168, 0.45);
+}
+.dia-agent-card.dia-agent-error {
+  border-color: rgba(255, 77, 109, 0.55);
+}
+.dia-agent-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dia-agent-step {
+  font-size: 13px;
+}
+.dia-agent-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #dceeff;
+  flex: 1;
+}
+.dia-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.dia-agent-role {
+  font-size: 10px;
+  color: #6f9cc4;
+  margin: 3px 0 6px;
+}
+.dia-agent-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.dia-agent-msg {
+  font-size: 10px;
+  color: #9fc3e0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 230px;
+}
+.dia-btn-agent {
+  background: rgba(94, 231, 255, 0.14);
+  border: 1px solid rgba(94, 231, 255, 0.45);
+  color: #5ee7ff;
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.dia-btn-agent:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Responsive */
+@media (max-width: 1150px) {
+  .dia-grid {
+    grid-template-columns: 1fr;
+  }
+  .dia-metrics {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
