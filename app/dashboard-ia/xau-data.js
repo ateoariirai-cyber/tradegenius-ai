@@ -11,7 +11,9 @@ export async function fetchXauPrice() {
     if (!res.ok) throw new Error("Erreur réseau Binance PAXG");
     const data = await res.json();
     const price = parseFloat(data.price);
-    if (!Number.isFinite(price) || price <= 0) throw new Error("Prix PAXG invalide");
+    if (!Number.isFinite(price) || price <= 0) {
+      throw new Error("Prix PAXG invalide");
+    }
     return {
       symbol: "XAUUSD",
       price,
@@ -55,7 +57,7 @@ export async function fetchXauHistorical(timeframe = "1h", limit = 200) {
       const close = parseFloat(k[4]);
       const volume = parseFloat(k[5]);
 
-      if (!Number.isFinite(closeTime) || closeTime >= now) continue; // bougie non fermée
+      if (!Number.isFinite(closeTime) || closeTime >= now) continue;
       if (![open, high, low, close].every((x) => Number.isFinite(x) && x > 0)) continue;
       if (openTime <= lastOpenTime) continue;
 
