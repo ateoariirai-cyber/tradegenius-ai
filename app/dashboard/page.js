@@ -174,11 +174,18 @@ return (
         </section>
         <aside className="side">
 
-          {/* ✅ NOUVELLE CARTE FUTURISTE — ZONES CLÉS (AJOUTÉE, TOUT LE RESTE EST INTACT !) */}
+          {/* ✅ NOUVELLE CARTE FUTURISTE — ZONES CLÉS + BOUTONS */}
           <section className="card" style={{border: '1px solid #00ffff', boxShadow: '0 0 6px #00ffff'}}>
             <h2 style={{color: '#00ffff'}}>📍 Zones Clés</h2>
             <p>🔴 Résistance : <span style={{color:'#ff4444'}}>4150.00</span></p>
             <p>🟢 Support : <span style={{color:'#22ff66'}}>4140.00</span></p>
+            <div style={{display:'flex',gap:'8px',marginTop:'12px'}}>
+              <button onClick={lancerAnalyse} disabled={loadingIA} style={{background:'#00ffff',color:'#10181f',fontWeight:'bold',flex:1}}>
+                {loadingIA ? '⏳' : '🔍 Analyser'}
+              </button>
+              <button style={{background:'#22ff66',color:'#10181f',fontWeight:'bold',flex:1}}>✋ Prendre</button>
+              <button style={{background:'#ff4444',color:'white',fontWeight:'bold',flex:1}}>⏳ Ignorer</button>
+            </div>
           </section>
 
           <section className="card">
