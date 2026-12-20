@@ -15,7 +15,7 @@ const AGENTS = [
   { id: "news_intelligence", step: "1️⃣", name: "News Intelligence", role: "Bloque les trades autour des annonces économiques", patterns: ["[News Intelligence]"] },
   { id: "liquidity_hunter", step: "2️⃣", name: "Liquidity Hunter", role: "Détecte les sweeps M5 (preuve, pas un ordre)", patterns: ["[Liquidity Hunter]"] },
   { id: "volume_sniper", step: "3️⃣", name: "Volume Sniper", role: "Profil de volume + absorption M15 / M5", patterns: ["[Volume Sniper]"] },
-  { id: "market_intel", step: "4️⃣", name: "Market Intel + Technical", role: "Textes IA informatifs (Market Intelligence + Technical Analyst)", patterns: ["[Market Intelligence]", "[Technical Analyst]"] },
+  { id: "market_intel", step: "4️⃣", name: "Market Intel + Technical", role: "Textes IA informatifs", patterns: ["[Market Intelligence]", "[Technical Analyst]"] },
   { id: "order_flow", step: "5️⃣", name: "Order Flow / Stratégie", role: "Moteur de stratégie : propose BUY / SELL / NO_TRADE", patterns: ["[Moteur de Stratégie]"] },
   { id: "trailing_stop", step: "6️⃣", name: "Trailing Stop / Risk & Exécution", role: "SL, lot et TP décidés par l'exécuteur (PC)", patterns: ["[Risk Engine]", "[Execution Trader]"] },
   { id: "sniper_entry", step: "7️⃣", name: "Sniper Entry / Validation finale", role: "BVS + Validation + AI Supervisor : confirme ou annule", patterns: ["[BVS]", "[Validation]", "[AI Supervisor]"] },
@@ -66,14 +66,13 @@ export default function DashboardIA() {
     veto: false,
   });
 
-  // Confirmation automatique (quand TRADE_READY)
+  // Confirmation auto (quand TRADE_READY)
   const [pendingTrade, setPendingTrade] = useState(null);
   const [tradeConfirmed, setTradeConfirmed] = useState(false);
   const [executingTrade, setExecutingTrade] = useState(false);
   const [executionMessage, setExecutionMessage] = useState("");
 
   // Prise manuelle permanente
-  const [manualSide, setManualSide] = useState("BUY");
   const [manualPrice, setManualPrice] = useState("");
   const [manualSL, setManualSL] = useState("");
   const [manualTP, setManualTP] = useState("");
@@ -91,10 +90,7 @@ export default function DashboardIA() {
   }, [runningGlobal, runningAgentId]);
 
   const chargerAgentsSupabase = useCallback(async () => {
-    const { data } = await supabase
-      .from("agents_trading")
-      .select("*")
-      .order("cree_le", { ascending: false });
+    const { data } = await supabase.from("agents_trading").select("*").order("cree_le", { ascending: false });
     setDbAgents(data || []);
   }, []);
 
@@ -122,9 +118,7 @@ export default function DashboardIA() {
       .on("postgres_changes", { event: "*", schema: "public", table: "signaux_marche" }, () => {
         chargerSignauxSupabase();
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "account_snapshots" }, () => {})
       .subscribe();
-
     return () => {
       supabase.removeChannel(channel);
     };
@@ -145,7 +139,6 @@ export default function DashboardIA() {
         const p = parseFloat(j.price);
         if (!stopped && Number.isFinite(p)) {
           setLivePrice(p);
-          // Pré-remplit le prix manuel si vide
           setManualPrice((prev) => (prev ? prev : p.toFixed(2)));
         }
       } catch (_) {}
@@ -313,12 +306,10 @@ export default function DashboardIA() {
   const handleRunAgent = (agentId) => runEngineCycle(agentId);
   const handleRunAll = () => runEngineCycle(null);
 
-  // --- Confirmation auto (signal TRADE_READY) ---
   const handleExecuteTrade = async () => {
     if (!pendingTrade || !tradeConfirmed || executingTrade) return;
     setExecutingTrade(true);
     setExecutionMessage("");
-
     try {
       const { error } = await supabase.from("signaux_marche").insert([
         {
@@ -329,9 +320,7 @@ export default function DashboardIA() {
           commentaire_ia: `Confirmé manuellement — ${pendingTrade.symbol} ${pendingTrade.signal} à ${pendingTrade.price}`,
         },
       ]);
-
       if (error) throw error;
-
       setExecutionMessage("✅ Trade confirmé et transmis. Ton exécuteur PC/MT5 va le prendre en charge.");
       setPendingTrade(null);
       setTradeConfirmed(false);
@@ -349,7 +338,6 @@ export default function DashboardIA() {
     setExecutionMessage("❌ Trade annulé par vous.");
   };
 
-  // --- Prise manuelle permanente ---
   const handleManualTrade = async (side) => {
     if (!manualConfirm || manualSending) return;
     const priceNum = Number(manualPrice);
@@ -357,10 +345,8 @@ export default function DashboardIA() {
       setManualMessage("❌ Prix d'entrée invalide.");
       return;
     }
-
     setManualSending(true);
     setManualMessage("");
-
     try {
       const { error } = await supabase.from("signaux_marche").insert([
         {
@@ -371,9 +357,7 @@ export default function DashboardIA() {
           commentaire_ia: `ORDRE MANUEL ${side} — ${symbol} à ${priceNum} (dernier mot utilisateur)`,
         },
       ]);
-
       if (error) throw error;
-
       setManualMessage(`✅ Ordre manuel ${side} enregistré dans Supabase. Ton exécuteur PC/MT5 va le prendre en charge.`);
       setManualConfirm(false);
       chargerSignauxSupabase();
@@ -412,24 +396,13 @@ export default function DashboardIA() {
             {autoRefresh ? "🟢 Temps réel auto (10s) ON" : "🔴 Temps réel auto OFF"}
           </button>
 
-          <select
-            className="dia-select"
-            value={symbol}
-            onChange={(e) => setSymbol(e.target.value)}
-            aria-label="Choisir un symbole"
-          >
+          <select className="dia-select" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
             {SYMBOLS.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
+              <option key={s} value={s}>{s}</option>
             ))}
           </select>
 
-          <button
-            className="dia-btn-primary"
-            onClick={handleRunAll}
-            disabled={runningGlobal || Boolean(runningAgentId)}
-          >
+          <button className="dia-btn-primary" onClick={handleRunAll} disabled={runningGlobal || Boolean(runningAgentId)}>
             {runningGlobal ? "⏳ Cycle réel..." : "🚀 Lancer le cycle complet"}
           </button>
         </div>
@@ -437,15 +410,11 @@ export default function DashboardIA() {
 
       <div style={{ margin: "6px 0 10px", fontSize: 11, color: symbol === "BTCUSD" ? "#5ee7ff" : "#f7b731" }}>
         Source données : <strong>{dataSource}</strong>
-        {livePrice && (
-          <>
-            {" "}— Prix LIVE Binance : <strong>{livePrice.toFixed(2)}</strong>
-          </>
-        )}
+        {livePrice && <> — Prix LIVE Binance : <strong>{livePrice.toFixed(2)}</strong></>}
         {lastAutoRun && <> — Dernier auto-refresh : {lastAutoRun.toLocaleTimeString()}</>}
       </div>
 
-      {/* ===== PRISE MANUELLE PERMANENTE ===== */}
+      {/* PRISE MANUELLE PERMANENTE */}
       <section className="dia-panel" style={{ marginBottom: 12, borderColor: "rgba(94,231,255,0.45)" }}>
         <div className="dia-panel-header">
           <span className="dia-panel-title">🎯 Prise manuelle — vous avez toujours le dernier mot</span>
@@ -461,9 +430,8 @@ export default function DashboardIA() {
               style={{ padding: 6, borderRadius: 6, border: "1px solid rgba(94,231,255,0.3)", background: "rgba(0,12,30,0.7)", color: "#dceeff", width: 140 }}
             />
           </div>
-
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <label style={{ fontSize: 10, color: "#6f9cc4" }}>Stop Loss (optionnel)</label>
+            <label style={{ fontSize: 10, color: "#6f9cc4" }}>Stop Loss</label>
             <input
               type="number"
               value={manualSL}
@@ -471,9 +439,8 @@ export default function DashboardIA() {
               style={{ padding: 6, borderRadius: 6, border: "1px solid rgba(94,231,255,0.3)", background: "rgba(0,12,30,0.7)", color: "#dceeff", width: 140 }}
             />
           </div>
-
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <label style={{ fontSize: 10, color: "#6f9cc4" }}>Take Profit (optionnel)</label>
+            <label style={{ fontSize: 10, color: "#6f9cc4" }}>Take Profit</label>
             <input
               type="number"
               value={manualTP}
@@ -484,12 +451,8 @@ export default function DashboardIA() {
         </div>
 
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, marginBottom: 8 }}>
-          <input
-            type="checkbox"
-            checked={manualConfirm}
-            onChange={(e) => setManualConfirm(e.target.checked)}
-          />
-          Je confirme vouloir envoyer cet ordre manuel (dernier mot utilisateur).
+          <input type="checkbox" checked={manualConfirm} onChange={(e) => setManualConfirm(e.target.checked)} />
+          Je confirme vouloir envoyer cet ordre manuel.
         </label>
 
         <div style={{ display: "flex", gap: 10 }}>
@@ -513,54 +476,33 @@ export default function DashboardIA() {
           </button>
         </div>
 
-        {manualMessage && (
-          <div style={{ marginTop: 8, fontSize: 12, color: "#9fc3e0" }}>{manualMessage}</div>
-        )}
+        {manualMessage && <div style={{ marginTop: 8, fontSize: 12, color: "#9fc3e0" }}>{manualMessage}</div>}
       </section>
 
-      {/* ===== CONFIRMATION AUTO (si TRADE_READY) ===== */}
+      {/* CONFIRMATION AUTO */}
       {pendingTrade && (
         <section className="dia-panel" style={{ marginBottom: 12, borderColor: "#f7b731" }}>
           <div className="dia-panel-header">
-            <span className="dia-panel-title">
-              ⚠️ Signal IA détecté — confirmation manuelle requise
-            </span>
+            <span className="dia-panel-title">⚠️ Signal IA détecté — confirmation manuelle requise</span>
           </div>
           <div style={{ fontSize: 13, color: "#dceeff", marginBottom: 8 }}>
-            Le cycle a renvoyé un signal <strong>{pendingTrade.signal}</strong> sur{" "}
-            <strong>{pendingTrade.symbol}</strong> à{" "}
+            Signal <strong>{pendingTrade.signal}</strong> sur <strong>{pendingTrade.symbol}</strong> à{" "}
             <strong>{typeof pendingTrade.price === "number" ? pendingTrade.price.toFixed(2) : pendingTrade.price}</strong>.
             {pendingTrade.tp && <> TP proposé : <strong>{JSON.stringify(pendingTrade.tp)}</strong>.</>}
           </div>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, marginBottom: 8 }}>
-            <input
-              type="checkbox"
-              checked={tradeConfirmed}
-              onChange={(e) => setTradeConfirmed(e.target.checked)}
-            />
+            <input type="checkbox" checked={tradeConfirmed} onChange={(e) => setTradeConfirmed(e.target.checked)} />
             Je confirme vouloir exécuter ce trade manuellement.
           </label>
           <div style={{ display: "flex", gap: 10 }}>
-            <button
-              type="button"
-              className="dia-btn-primary"
-              disabled={!tradeConfirmed || executingTrade}
-              onClick={handleExecuteTrade}
-            >
+            <button type="button" className="dia-btn-primary" disabled={!tradeConfirmed || executingTrade} onClick={handleExecuteTrade}>
               {executingTrade ? "⏳ Transmission..." : "✅ Confirmer et exécuter"}
             </button>
-            <button
-              type="button"
-              className="dia-btn-agent"
-              onClick={handleCancelTrade}
-              disabled={executingTrade}
-            >
+            <button type="button" className="dia-btn-agent" onClick={handleCancelTrade} disabled={executingTrade}>
               ❌ Annuler
             </button>
           </div>
-          {executionMessage && (
-            <div style={{ marginTop: 8, fontSize: 12, color: "#9fc3e0" }}>{executionMessage}</div>
-          )}
+          {executionMessage && <div style={{ marginTop: 8, fontSize: 12, color: "#9fc3e0" }}>{executionMessage}</div>}
         </section>
       )}
 
@@ -575,12 +517,8 @@ export default function DashboardIA() {
         </div>
         <div className="dia-metric-box">
           <span className="dia-metric-label">Variation</span>
-          <span
-            className="dia-metric-val"
-            style={{ color: Number(chartStats.changePct) >= 0 ? "#00e6a8" : "#ff4d6d" }}
-          >
-            {Number(chartStats.changePct) >= 0 ? "+" : ""}
-            {chartStats.changePct}%
+          <span className="dia-metric-val" style={{ color: Number(chartStats.changePct) >= 0 ? "#00e6a8" : "#ff4d6d" }}>
+            {Number(chartStats.changePct) >= 0 ? "+" : ""}{chartStats.changePct}%
           </span>
         </div>
         <div className="dia-metric-box">
@@ -589,12 +527,7 @@ export default function DashboardIA() {
         </div>
         <div className="dia-metric-box">
           <span className="dia-metric-label">Décision cycle</span>
-          <span
-            className="dia-metric-val"
-            style={{ color: lastDecision.veto ? "#ff4d6d" : "#5ee7ff" }}
-          >
-            {lastDecision.action}
-          </span>
+          <span className="dia-metric-val" style={{ color: lastDecision.veto ? "#ff4d6d" : "#5ee7ff" }}>{lastDecision.action}</span>
         </div>
       </section>
 
@@ -619,12 +552,8 @@ export default function DashboardIA() {
                 <circle cx="132" cy="76" r="4" fill="#5ee7ff" />
                 <circle cx="74" cy="128" r="3.5" fill="#ff5f9e" />
                 <circle cx="120" cy="134" r="3" fill="#00e6a8" />
-                <text x="100" y="96" textAnchor="middle" fill="#5ee7ff" fontSize="13" fontWeight="800">
-                  IA LIVE
-                </text>
-                <text x="100" y="114" textAnchor="middle" fill="#9fc3e0" fontSize="10">
-                  9 Agents
-                </text>
+                <text x="100" y="96" textAnchor="middle" fill="#5ee7ff" fontSize="13" fontWeight="800">IA LIVE</text>
+                <text x="100" y="114" textAnchor="middle" fill="#9fc3e0" fontSize="10">9 Agents</text>
               </svg>
             </div>
           </div>
@@ -641,9 +570,7 @@ export default function DashboardIA() {
                     className="dia-bar"
                     style={{
                       height: `${hPct}%`,
-                      background: c.up
-                        ? "linear-gradient(to top, #00b894, #5ee7ff)"
-                        : "linear-gradient(to top, #c92a52, #ff6b81)",
+                      background: c.up ? "linear-gradient(to top, #00b894, #5ee7ff)" : "linear-gradient(to top, #c92a52, #ff6b81)",
                     }}
                   />
                 );
@@ -654,24 +581,15 @@ export default function DashboardIA() {
           <div className="dia-panel">
             <div className="dia-panel-title">Protection & Risque</div>
             <div className="dia-risk-list">
-              <div className="dia-risk-item">
-                <span>Risque par trade</span>
-                <strong style={{ color: "#00e6a8" }}>&lt; 1.00%</strong>
-              </div>
+              <div className="dia-risk-item"><span>Risque par trade</span><strong style={{ color: "#00e6a8" }}>&lt; 1.00%</strong></div>
               <div className="dia-risk-item">
                 <span>Risk Guardian</span>
                 <strong style={{ color: agentsState.risk_guardian?.status === "veto" ? "#ff4d6d" : "#5ee7ff" }}>
                   {agentsState.risk_guardian?.status === "veto" ? "VETO ACTIF" : "VALIDATION"}
                 </strong>
               </div>
-              <div className="dia-risk-item">
-                <span>Data Engine</span>
-                <strong style={{ color: "#5ee7ff" }}>LIVE / UNAVAILABLE</strong>
-              </div>
-              <div className="dia-risk-item">
-                <span>Trailing Stop</span>
-                <strong style={{ color: "#9fc3e0" }}>PC EXECUTOR</strong>
-              </div>
+              <div className="dia-risk-item"><span>Data Engine</span><strong style={{ color: "#5ee7ff" }}>LIVE / UNAVAILABLE</strong></div>
+              <div className="dia-risk-item"><span>Trailing Stop</span><strong style={{ color: "#9fc3e0" }}>PC EXECUTOR</strong></div>
             </div>
           </div>
 
@@ -681,18 +599,14 @@ export default function DashboardIA() {
               <span className="dia-count-badge">{signaux.length}</span>
             </div>
             {signauxError ? (
-              <div className="dia-agent-msg" style={{ color: "#ff4d6d" }}>
-                Erreur : {signauxError}
-              </div>
+              <div className="dia-agent-msg" style={{ color: "#ff4d6d" }}>Erreur : {signauxError}</div>
             ) : signaux.length === 0 ? (
               <div className="dia-agent-msg">Aucun signal enregistré.</div>
             ) : (
               <div className="dia-risk-list">
                 {signaux.map((s) => (
                   <div key={s.id} className="dia-risk-item">
-                    <span title={s.commentaire_ia || ""}>
-                      {s.agents_ia?.nom_agent || "Agent"} — {s.type_signal}
-                    </span>
+                    <span title={s.commentaire_ia || ""}>{s.agents_ia?.nom_agent || "Agent"} — {s.type_signal}</span>
                     <strong style={{ color: "#5ee7ff" }}>{s.prix_entree}</strong>
                   </div>
                 ))}
@@ -705,9 +619,7 @@ export default function DashboardIA() {
           <div className="dia-panel dia-chart-panel">
             <div className="dia-panel-header">
               <span className="dia-panel-title">{symbol} — Graphique & Niveaux IA</span>
-              <span className="dia-price-tag">
-                {chartStats.lastPrice.toFixed(2)} ({chartStats.changePct}%)
-              </span>
+              <span className="dia-price-tag">{chartStats.lastPrice.toFixed(2)} ({chartStats.changePct}%)</span>
             </div>
             <div className="dia-chart-box">
               <svg viewBox={`0 0 ${chartW} ${chartH}`} preserveAspectRatio="none" className="dia-chart-svg">
@@ -730,4 +642,122 @@ export default function DashboardIA() {
                     })
                     .join(" ")}
                 />
-                {candles.map((c,
+                {candles.map((c, i) => {
+                  const stepX = (chartW - 24) / candles.length;
+                  const x = 12 + i * stepX + stepX / 2;
+                  const yOpen = yOf(c.open);
+                  const yClose = yOf(c.close);
+                  const yHigh = yOf(c.high);
+                  const yLow = yOf(c.low);
+                  const bodyY = Math.min(yOpen, yClose);
+                  const bodyH = Math.max(2.5, Math.abs(yClose - yOpen));
+                  const color = c.up ? "#00e6a8" : "#ff5f6d";
+                  return (
+                    <g key={i}>
+                      <line x1={x} y1={yHigh} x2={x} y2={yLow} stroke={color} strokeWidth="1.2" />
+                      <rect x={x - stepX * 0.28} y={bodyY} width={Math.max(3, stepX * 0.56)} height={bodyH} fill={color} rx="1" />
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          </div>
+
+          <div className="dia-panel">
+            <div className="dia-panel-title">Oscillateurs — Order Flow / RSI / Liquidité</div>
+            <div className="dia-subchart">
+              <svg viewBox="0 0 760 110" preserveAspectRatio="none" className="dia-chart-svg">
+                <line x1="0" y1="55" x2="760" y2="55" stroke="rgba(94,231,255,0.2)" strokeDasharray="4 4" />
+                <polyline fill="none" stroke="#dceeff" strokeWidth="2" points="0,68 50,52 100,74 150,38 200,62 250,30 300,58 350,42 400,76 450,35 500,54 550,28 600,64 650,44 700,60 760,48" />
+                <polyline fill="none" stroke="#5ee7ff" strokeWidth="2" points="0,52 50,72 100,46 150,66 200,40 250,60 300,44 350,74 400,50 450,68 500,36 550,58 600,42 650,70 700,45 760,62" />
+                <polyline fill="none" stroke="#ff5f9e" strokeWidth="1.8" strokeDasharray="5 4" points="0,78 60,60 120,82 180,48 240,70 300,40 360,68 420,52 480,84 540,45 600,72 660,50 720,68 760,56" />
+              </svg>
+            </div>
+          </div>
+
+          <div className="dia-panel">
+            <div className="dia-panel-title">Profil de Volume & Absorption (Volume Sniper)</div>
+            <div className="dia-subchart dia-area-chart">
+              <svg viewBox="0 0 760 110" preserveAspectRatio="none" className="dia-chart-svg">
+                <defs>
+                  <linearGradient id="cyanArea" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#5ee7ff" stopOpacity="0.65" />
+                    <stop offset="100%" stopColor="#5ee7ff" stopOpacity="0.04" />
+                  </linearGradient>
+                </defs>
+                <polygon
+                  points="0,95 45,70 95,82 145,48 195,68 245,30 295,58 345,38 395,74 445,45 495,64 545,28 595,60 645,42 695,72 760,50 760,110 0,110"
+                  fill="url(#cyanArea)"
+                  stroke="#5ee7ff"
+                  strokeWidth="2"
+                />
+              </svg>
+            </div>
+          </div>
+
+          <div className="dia-panel">
+            <div className="dia-panel-header">
+              <span className="dia-panel-title">Journal réel — orchestrateTradingCycle</span>
+              <span className="dia-price-tag">{lastCycle?.action || "—"}</span>
+            </div>
+            <div style={{ maxHeight: 170, overflowY: "auto", fontSize: 11, color: "#9fc3e0", background: "rgba(0,12,30,0.55)", borderRadius: 8, padding: 10, whiteSpace: "pre-wrap" }}>
+              {cycleError ? (
+                <div style={{ color: "#ff4d6d" }}>Erreur : {cycleError}</div>
+              ) : lastCycle?.logs?.length ? (
+                lastCycle.logs.map((line, i) => <div key={i} style={{ marginBottom: 4 }}>{line}</div>)
+              ) : (
+                <div>Aucun cycle lancé. Clique sur « Lancer le cycle complet ».</div>
+              )}
+            </div>
+          </div>
+        </main>
+
+        <aside className="dia-right">
+          <div className="dia-panel dia-agents-panel">
+            <div className="dia-panel-header">
+              <span className="dia-panel-title">Les 9 Agents Décisionnels</span>
+              <span className="dia-count-badge">{AGENTS.length}</span>
+            </div>
+            <div className="dia-agents-list">
+              {AGENTS.map((agent) => {
+                const st = agentsState[agent.id] || { status: "idle", message: "En attente" };
+                const isBusy = runningAgentId === agent.id || st.status === "running";
+                const dotColor =
+                  st.status === "ok"
+                    ? "#00e6a8"
+                    : st.status === "veto"
+                    ? "#ff5f9e"
+                    : st.status === "error"
+                    ? "#ff4d6d"
+                    : st.status === "running"
+                    ? "#f7b731"
+                    : "#6f9cc4";
+                return (
+                  <div key={agent.id} className={`dia-agent-card dia-agent-${st.status}`}>
+                    <div className="dia-agent-head">
+                      <span className="dia-agent-step">{agent.step}</span>
+                      <span className="dia-agent-name">{agent.name}</span>
+                      <span className="dia-dot" style={{ background: dotColor, boxShadow: `0 0 8px ${dotColor}` }} />
+                    </div>
+                    <div className="dia-agent-role">{agent.role}</div>
+                    <div className="dia-agent-foot">
+                      <span className="dia-agent-msg" title={st.message}>{st.message}</span>
+                      <button
+                        type="button"
+                        className="dia-btn-agent"
+                        disabled={runningGlobal || Boolean(runningAgentId)}
+                        onClick={() => handleRunAgent(agent.id)}
+                      >
+                        {isBusy ? "..." : "Lancer"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
