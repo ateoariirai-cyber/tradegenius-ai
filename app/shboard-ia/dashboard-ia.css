@@ -13,6 +13,7 @@
   box-sizing: border-box;
 }
 
+/* Barre supérieure */
 .dia-topbar {
   display: flex;
   justify-content: space-between;
@@ -24,12 +25,14 @@
   border: 1px solid rgba(94, 231, 255, 0.25);
   border-radius: 12px;
   box-shadow: 0 0 24px rgba(0, 180, 255, 0.12);
+  flex-wrap: wrap;
 }
 
 .dia-title-wrap {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
 .dia-title {
@@ -105,7 +108,7 @@
   }
 }
 
-/* Panneaux */
+/* Panneaux génériques */
 .dia-panel {
   background: rgba(3, 12, 28, 0.8);
   border: 1px solid rgba(94, 231, 255, 0.22);
@@ -126,7 +129,7 @@
   align-items: center;
 }
 
-/* Colonne gauche : Radar & métriques */
+/* Colonne gauche */
 .dia-left-col {
   display: flex;
   flex-direction: column;
@@ -142,9 +145,9 @@
 }
 
 .dia-radar-svg {
-  width: 160px;
-  height: 160px;
-  filter: drop-shadow(0 0 14px rgba(0, 198, 255, 0.5));
+  width: 170px;
+  height: 170px;
+  filter: drop-shadow(0 0 14px rgba(0, 198, 255, 0.55));
 }
 
 .dia-metrics-grid {
@@ -172,7 +175,7 @@
   color: #5ee7ff;
 }
 
-/* Graphiques centraux */
+/* Colonne centrale */
 .dia-center-col {
   display: flex;
   flex-direction: column;
@@ -198,25 +201,16 @@
 
 .dia-chart-svg-small {
   width: 100%;
-  height: 110px;
+  height: 115px;
   display: block;
 }
 
-.dia-chart-legend {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
-  color: #6f9cc4;
-  margin-top: 4px;
-  padding: 0 4px;
-}
-
-/* Colonne droite : les 9 agents */
+/* Colonne droite : 9 agents */
 .dia-right-col {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 680px;
+  max-height: 720px;
   overflow-y: auto;
   padding-right: 4px;
 }
@@ -233,7 +227,7 @@
 }
 
 .dia-agent-card:hover {
-  border-color: rgba(94, 231, 255, 0.6);
+  border-color: rgba(94, 231, 255, 0.65);
 }
 
 .dia-agent-head {
@@ -287,6 +281,7 @@
   font-size: 11px;
   color: #9fc2e0;
   line-height: 1.35;
+  word-break: break-word;
 }
 
 .dia-btn-agent {
@@ -311,14 +306,14 @@
   cursor: not-allowed;
 }
 
-/* Bas : grille des 9 agents en détail */
+/* Section basse : grille détaillée des 9 agents */
 .dia-agents-section {
   margin-top: 10px;
 }
 
 .dia-agents-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 12px;
   margin-top: 10px;
 }
