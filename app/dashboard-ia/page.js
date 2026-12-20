@@ -11,67 +11,66 @@ const AGENTS = [
     step: "0️⃣",
     name: "Risk Guardian",
     role: "Veto — peut bloquer n'importe quel trade",
-    endpointKey: "risk_guardian",
+    apiId: "risk_guardian",
   },
   {
     id: "data_engine",
     step: "0.5️⃣",
     name: "Data Engine",
     role: "Vérifie que les données marché sont en direct",
-    endpointKey: "data_engine",
+    apiId: "data_engine",
   },
   {
     id: "news_intelligence",
     step: "1️⃣",
     name: "News Intelligence",
     role: "Bloque les trades autour des annonces économiques",
-    endpointKey: "news_intelligence",
+    apiId: "news_intelligence",
   },
   {
     id: "liquidity_hunter",
     step: "2️⃣",
     name: "Liquidity Hunter",
     role: "Détecte les sweeps (M5)",
-    endpointKey: "liquidity_hunter",
+    apiId: "liquidity_hunter",
   },
   {
     id: "volume_sniper",
     step: "3️⃣",
     name: "Volume Sniper",
     role: "Profil de volume + absorption (M15 / M5)",
-    endpointKey: "volume_sniper",
+    apiId: "volume_sniper",
   },
   {
     id: "market_intel",
     step: "4️⃣",
     name: "Market Intel + Technical",
     role: "Analyse technique et informations du marché",
-    endpointKey: "market_intel",
+    apiId: "market_intel",
   },
   {
     id: "order_flow",
     step: "5️⃣",
     name: "Order Flow",
     role: "Analyse du flux d'ordres",
-    endpointKey: "order_flow",
+    apiId: "order_flow",
   },
   {
     id: "trailing_stop",
     step: "6️⃣",
     name: "Trailing Stop",
     role: "Stop-loss dynamique qui protège les gains",
-    endpointKey: "trailing_stop",
+    apiId: "trailing_stop",
   },
   {
     id: "sniper_entry",
     step: "7️⃣",
     name: "Sniper Entry",
     role: "Points d'entrée sniper avec risque < 1 %",
-    endpointKey: "sniper_entry",
+    apiId: "sniper_entry",
   },
 ];
 
-// Génère un jeu de bougies réaliste pour l'affichage initial (en attendant le flux)
 function generateCandles(count = 42, base = 2350) {
   const arr = [];
   let price = base;
@@ -109,12 +108,11 @@ export default function DashboardIA() {
   const [runningAgentId, setRunningAgentId] = useState(null);
   const [lastDecision, setLastDecision] = useState({
     action: "EN ATTENTE",
-    risk: "1.00%",
+    risk: "<= 1.00%",
     confidence: "--",
     veto: false,
   });
 
-  // Rafraîchit légèrement les bougies pour garder un rendu vivant
   useEffect(() => {
     const timer = setInterval(() => {
       setCandles((prev) => {
@@ -126,16 +124,14 @@ export default function DashboardIA() {
         const high = Math.max(open, close) + Math.random() * 1.8;
         const low = Math.min(open, close) - Math.random() * 1.8;
         const vol = 25 + Math.abs(close - open) * 15 + Math.random() * 25;
-        const next = [...prev.slice(1), { open, close, high, low, vol, up: close >= open }];
-        return next;
+        return [...prev.slice(1), { open, close, high, low, vol, up: close >= open }];
       });
     }, 3500);
     return () => clearInterval(timer);
   }, []);
 
-  // Statistiques dérivées des bougies
   const chartStats = useMemo(() => {
-    if (!candles.length) return { min: 0, max: 1, lastPrice: 0, changePct: 0 };
+    if (!candles.length) return { min: 0, max: 1, lastPrice: 0, changePct: 0, rsi14: 50, trend: "RANGE" };
     const highs = candles.map((c) => c.high);
     const lows = candles.map((c) => c.low);
     const max = Math.max(...highs);
@@ -143,10 +139,25 @@ export default function DashboardIA() {
     const first = candles[0].open;
     const lastPrice = candles[candles.length - 1].close;
     const changePct = (((lastPrice - first) / first) * 100).toFixed(2);
-    return { min, max, lastPrice, changePct };
+
+    // RSI simplifié pour alimenter marketData.indicators.rsi14
+    const gains = [];
+    const losses = [];
+    for (let i = 1; i < candles.length; i++) {
+      const diff = candles[i].close - candles[i - 1].close;
+      if (diff >= 0) gains.push(diff);
+      else losses.push(Math.abs(diff));
+    }
+    const avgGain = gains.length ? gains.reduce((a, b) => a + b, 0) / gains.length : 0;
+    const avgLoss = losses.length ? losses.reduce((a, b) => a + b, 0) / losses.length : 1;
+    const rs = avgGain / Math.max(avgLoss, 0.0001);
+    const rsi14 = Math.round(100 - 100 / (1 + rs));
+
+    const trend = Number(changePct) > 0.15 ? "BULLISH" : Number(changePct) < -0.15 ? "BEARISH" : "RANGE";
+
+    return { min, max, lastPrice, changePct, rsi14, trend };
   }, [candles]);
 
-  // Mise à jour d'un agent
   const updateAgentState = useCallback((agentId, patch) => {
     setAgentsState((prev) => ({
       ...prev,
@@ -158,20 +169,25 @@ export default function DashboardIA() {
     }));
   }, []);
 
-  // Appel réel vers app/api/analyze/route.js
+  // Appel exact attendu par app/api/analyze/route.js : { agentId, marketData }
   const callAnalyzeAPI = useCallback(
-    async (agentId = null) => {
-      const payload = {
+    async (agent) => {
+      const marketData = {
         symbol,
-        agent: agentId,
-        agents: agentId ? [agentId] : AGENTS.map((a) => a.id),
-        timestamp: new Date().toISOString(),
+        price: chartStats.lastPrice,
+        indicators: {
+          trend: chartStats.trend,
+          rsi14: chartStats.rsi14,
+        },
       };
 
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          agentId: agent.apiId,
+          marketData,
+        }),
       });
 
       if (!res.ok) {
@@ -181,81 +197,52 @@ export default function DashboardIA() {
 
       return await res.json();
     },
-    [symbol]
+    [symbol, chartStats]
   );
 
-  // Traite la réponse de l'API et met à jour les 9 cartes
-  const applyApiResponse = useCallback(
-    (data, targetAgentId = null) => {
-      if (!data || typeof data !== "object") return;
+  const applyAgentResponse = useCallback(
+    (agent, data) => {
+      const text =
+        typeof data?.analysis === "string"
+          ? data.analysis
+          : data?.message || data?.reason || "Analyse reçue";
 
-      // Cas 1 : l'API renvoie un objet par agent (data.agents, data.results, data.analyses...)
-      const map = data.agents || data.results || data.analyses || data.agentResults || null;
+      const lower = text.toLowerCase();
+      const veto =
+        agent.id === "risk_guardian" &&
+        (lower.includes("veto") || lower.includes("bloqué") || lower.includes("bloque"));
 
-      if (map && typeof map === "object") {
-        AGENTS.forEach((a) => {
-          if (targetAgentId && a.id !== targetAgentId) return;
-          const item =
-            map[a.id] ||
-            map[a.endpointKey] ||
-            map[a.name] ||
-            map[a.name.toLowerCase()];
-          if (item) {
-            const veto = Boolean(item.veto || item.blocked || item.status === "veto");
-            updateAgentState(a.id, {
-              status: veto ? "veto" : "ok",
-              veto,
-              message:
-                item.message ||
-                item.reason ||
-                item.summary ||
-                (veto ? "Trade bloqué (Veto)" : "Analyse validée"),
-              score: item.score ?? item.confidence ?? null,
-            });
-          }
-        });
-      }
-
-      // Cas 2 : réponse directe pour un agent ciblé
-      if (targetAgentId) {
-        const veto = Boolean(data.veto || data.blocked || data.status === "veto");
-        updateAgentState(targetAgentId, {
-          status: veto ? "veto" : "ok",
-          veto,
-          message: data.message || data.reason || data.summary || "Analyse reçue",
-          score: data.score ?? data.confidence ?? null,
-        });
-      }
-
-      // Cas 3 : décision globale
-      const globalVeto = Boolean(
-        data.veto ||
-          data.blocked ||
-          (map && Object.values(map).some((v) => v && (v.veto || v.blocked)))
-      );
-
-      setLastDecision({
-        action: data.action || data.decision || (globalVeto ? "VETO / BLOQUÉ" : "SIGNAL ACTIF"),
-        risk: data.risk ? `${data.risk}%` : "<= 1.00%",
-        confidence: data.confidence ? `${data.confidence}%` : data.score ? `${data.score}%` : "OK",
-        veto: globalVeto,
+      updateAgentState(agent.id, {
+        status: veto ? "veto" : text.includes("❌") || lower.includes("erreur") ? "error" : "ok",
+        veto,
+        message: text,
+        score: data?.score ?? data?.confidence ?? null,
       });
+
+      return { agent, text, veto };
     },
     [updateAgentState]
   );
 
-  // Lancer UN agent précis
   const handleRunAgent = async (agentId) => {
     if (runningGlobal || runningAgentId) return;
+    const agent = AGENTS.find((a) => a.id === agentId);
+    if (!agent) return;
+
     setRunningAgentId(agentId);
-    updateAgentState(agentId, {
-      status: "running",
-      message: "Analyse en cours...",
-    });
+    updateAgentState(agentId, { status: "running", message: "Analyse en cours..." });
 
     try {
-      const data = await callAnalyzeAPI(agentId);
-      applyApiResponse(data, agentId);
+      const data = await callAnalyzeAPI(agent);
+      const res = applyAgentResponse(agent, data);
+
+      setLastDecision((prev) => ({
+        ...prev,
+        action: res.veto ? "VETO / BLOQUÉ" : `ANALYSE ${agent.name}`,
+        risk: "<= 1.00%",
+        confidence: "OK",
+        veto: res.veto,
+      }));
     } catch (err) {
       updateAgentState(agentId, {
         status: "error",
@@ -266,44 +253,43 @@ export default function DashboardIA() {
     }
   };
 
-  // Lancer TOUS les agents (analyse globale)
   const handleRunAll = async () => {
     if (runningGlobal || runningAgentId) return;
     setRunningGlobal(true);
 
     AGENTS.forEach((a) => {
-      updateAgentState(a.id, {
-        status: "running",
-        message: "Analyse globale en cours...",
-      });
+      updateAgentState(a.id, { status: "running", message: "Analyse globale en cours..." });
     });
 
     try {
-      const data = await callAnalyzeAPI(null);
-      applyApiResponse(data, null);
+      // route.js traite un agentId à la fois : on lance les 9 en parallèle
+      const results = await Promise.all(
+        AGENTS.map(async (agent) => {
+          try {
+            const data = await callAnalyzeAPI(agent);
+            return applyAgentResponse(agent, data);
+          } catch (err) {
+            updateAgentState(agent.id, {
+              status: "error",
+              message: err.message || "Erreur API /api/analyze",
+            });
+            return { agent, text: err.message || "Erreur", veto: false };
+          }
+        })
+      );
 
-      // Si l'API a répondu globalement sans détail par agent, on marque les agents comme ayant participé
-      if (!data?.agents && !data?.results && !data?.analyses) {
-        AGENTS.forEach((a) => {
-          updateAgentState(a.id, {
-            status: "ok",
-            message: data?.message || "Analyse globale terminée",
-          });
-        });
-      }
-    } catch (err) {
-      AGENTS.forEach((a) => {
-        updateAgentState(a.id, {
-          status: "error",
-          message: err.message || "Erreur API /api/analyze",
-        });
+      const anyVeto = results.some((r) => r.veto);
+      setLastDecision({
+        action: anyVeto ? "VETO / BLOQUÉ" : "SIGNAL ACTIF",
+        risk: "<= 1.00%",
+        confidence: "9/9",
+        veto: anyVeto,
       });
     } finally {
       setRunningGlobal(false);
     }
   };
 
-  // Coordonnées SVG pour les chandeliers
   const chartW = 760;
   const chartH = 220;
   const priceSpan = Math.max(1, chartStats.max - chartStats.min);
@@ -311,7 +297,6 @@ export default function DashboardIA() {
 
   return (
     <div className="dia-root">
-      {/* BARRE SUPÉRIEURE */}
       <header className="dia-topbar">
         <div className="dia-brand">
           <span className="dia-live-dot" />
@@ -343,7 +328,6 @@ export default function DashboardIA() {
         </div>
       </header>
 
-      {/* BANDEAU MÉTRIQUES */}
       <section className="dia-metrics">
         <div className="dia-metric-box">
           <span className="dia-metric-label">Symbole</span>
@@ -364,8 +348,10 @@ export default function DashboardIA() {
           </span>
         </div>
         <div className="dia-metric-box">
-          <span className="dia-metric-label">Risque Max</span>
-          <span className="dia-metric-val">{lastDecision.risk}</span>
+          <span className="dia-metric-label">RSI / Tendance</span>
+          <span className="dia-metric-val">
+            {chartStats.rsi14} / {chartStats.trend}
+          </span>
         </div>
         <div className="dia-metric-box">
           <span className="dia-metric-label">Décision</span>
@@ -378,9 +364,7 @@ export default function DashboardIA() {
         </div>
       </section>
 
-      {/* GRILLE PRINCIPALE 3 COLONNES */}
       <div className="dia-grid">
-        {/* COLONNE GAUCHE : RADAR + VOLUME + RISQUE */}
         <aside className="dia-left">
           <div className="dia-panel dia-radar-panel">
             <div className="dia-panel-title">Radar IA / Supervision</div>
@@ -458,13 +442,10 @@ export default function DashboardIA() {
           </div>
         </aside>
 
-        {/* COLONNE CENTRALE : CHANDEliers + OSCILLATEURS + AIRES */}
         <main className="dia-center">
           <div className="dia-panel dia-chart-panel">
             <div className="dia-panel-header">
-              <span className="dia-panel-title">
-                {symbol} — Graphique M5 & Niveaux IA
-              </span>
+              <span className="dia-panel-title">{symbol} — Graphique M5 & Niveaux IA</span>
               <span className="dia-price-tag">
                 {chartStats.lastPrice.toFixed(2)} ({chartStats.changePct}%)
               </span>
@@ -472,7 +453,6 @@ export default function DashboardIA() {
 
             <div className="dia-chart-box">
               <svg viewBox={`0 0 ${chartW} ${chartH}`} preserveAspectRatio="none" className="dia-chart-svg">
-                {/* Grille horizontale */}
                 {[0.2, 0.4, 0.6, 0.8].map((p) => (
                   <line
                     key={p}
@@ -485,13 +465,11 @@ export default function DashboardIA() {
                   />
                 ))}
 
-                {/* Zone de tendance bleue */}
                 <polygon
                   points={`0,${chartH - 20} 120,${chartH - 55} 260,${chartH - 95} 410,${chartH - 130} 560,${chartH - 115} ${chartW},${chartH - 145} ${chartW},${chartH} 0,${chartH}`}
                   fill="rgba(0, 160, 255, 0.10)"
                 />
 
-                {/* Courbe moyenne mobile */}
                 <polyline
                   fill="none"
                   stroke="#5ee7ff"
@@ -505,7 +483,6 @@ export default function DashboardIA() {
                     .join(" ")}
                 />
 
-                {/* Bougies */}
                 {candles.map((c, i) => {
                   const stepX = (chartW - 24) / candles.length;
                   const x = 12 + i * stepX + stepX / 2;
@@ -584,7 +561,6 @@ export default function DashboardIA() {
           </div>
         </main>
 
-        {/* COLONNE DROITE : LES 9 AGENTS AVEC BOUTONS INDIVIDUELS */}
         <aside className="dia-right">
           <div className="dia-panel dia-agents-panel">
             <div className="dia-panel-header">
