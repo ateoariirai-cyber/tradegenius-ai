@@ -70,322 +70,141 @@ export default function Dashboard() {
 
   async function quitter() { await supabase.auth.signOut(); router.replace("/"); }
 
-  if (!user) return <div className="futur-wrap" style={{padding:40,color:'#00ffff'}}>Initialisation du système...</div>;
+  if (!user) return <div style={{padding:40,color:'#00ffff',background:'#050a12',minHeight:'100vh'}}>Initialisation du système...</div>;
 
   const actuel = soldes[0]?.balance;
 
   return (
-    <div className="futur-wrap">
-      <style>{styleFuturiste}</style>
-      
-      <header className="futur-header">
-        <div className="header-left">
-          <h1 className="logo">TRADEGENIUS <span>AI</span></h1>
-          <span className="status-system">SYSTÈME EN LIGNE</span>
+    <div style={{minHeight:'100vh',background:'linear-gradient(135deg,#050a12,#0a1525,#051020)',color:'#e6f0f8',fontFamily:'system-ui,sans-serif',padding:'16px'}}>
+      <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:'12px',background:'rgba(0,20,40,0.7)',border:'1px solid rgba(0,255,255,0.15)',borderRadius:'12px',padding:'14px 20px',marginBottom:'16px'}}>
+        <div>
+          <h1 style={{fontSize:'22px',fontWeight:800,color:'#fff',margin:0}}>TRADEGENIUS <span style={{color:'#00ffff'}}>AI</span></h1>
+          <span style={{fontSize:'11px',color:'#22ff66',background:'rgba(34,255,102,0.1)',padding:'3px 10px',borderRadius:'12px',marginLeft:'8px'}}>SYSTÈME EN LIGNE</span>
         </div>
-        <div className="header-center">
-          <div className="price-ticker">
-            <span className="pair">XAUUSD</span>
-            <span className="price">4148.50</span>
-            <span className="change up">+0.32%</span>
+        <div style={{display:'flex',gap:'16px',flexWrap:'wrap'}}>
+          <div style={{display:'flex',alignItems:'center',gap:'8px',background:'rgba(0,0,0,0.3)',padding:'6px 14px',borderRadius:'8px',border:'1px solid rgba(0,255,255,0.1)'}}>
+            <span style={{color:'#00ffff',fontWeight:600}}>XAUUSD</span>
+            <span style={{fontWeight:700}}>4148.50</span>
+            <span style={{color:'#22ff66',fontSize:'12px'}}>+0.32%</span>
           </div>
-          <div className="price-ticker">
-            <span className="pair">BTCUSD</span>
-            <span className="price">102,450.00</span>
-            <span className="change down">-0.15%</span>
+          <div style={{display:'flex',alignItems:'center',gap:'8px',background:'rgba(0,0,0,0.3)',padding:'6px 14px',borderRadius:'8px',border:'1px solid rgba(0,255,255,0.1)'}}>
+            <span style={{color:'#00ffff',fontWeight:600}}>BTCUSD</span>
+            <span style={{fontWeight:700}}>102,450.00</span>
+            <span style={{color:'#ff4444',fontSize:'12px'}}>-0.15%</span>
           </div>
         </div>
-        <div className="header-right">
-          <span className="time-live">{new Date().toLocaleTimeString("fr-FR")}</span>
-          <button onClick={quitter} className="btn-exit">Déconnexion</button>
+        <div style={{display:'flex',alignItems:'center',gap:'12px'}}>
+          <span style={{color:'#88aacc',fontSize:'13px',fontFamily:'monospace'}}>{new Date().toLocaleTimeString("fr-FR")}</span>
+          <button onClick={quitter} style={{background:'rgba(255,68,68,0.15)',color:'#ff8888',border:'1px solid rgba(255,68,68,0.3)',padding:'8px 16px',borderRadius:'6px',cursor:'pointer'}}>Déconnexion</button>
         </div>
       </header>
 
-      <div className="futur-grid">
+      <div style={{display:'grid',gridTemplateColumns:'260px 1fr 280px',gap:'16px'}}>
         
-        <aside className="side-left">
-          <div className="panel-glow">
-            <h3 className="panel-title">🤖 AGENTS ACTIFS</h3>
-            <div className="agents-list">
+        <aside style={{display:'flex',flexDirection:'column',gap:'16px'}}>
+          <div style={{background:'rgba(0,20,40,0.4)',border:'1px solid rgba(0,255,255,0.12)',borderRadius:'10px',padding:'14px'}}>
+            <h3 style={{fontSize:'13px',color:'#00ffff',margin:'0 0 12px',fontWeight:600}}>🤖 AGENTS ACTIFS</h3>
+            <div style={{display:'flex',flexDirection:'column',gap:'8px'}}>
               {AGENTS.map(agent => (
-                <div key={agent.id} className={`agent-item ${agent.statut}`}>
-                  <span className="agent-id">{agent.id}</span>
-                  <div className="agent-info">
-                    <p className="agent-name">{agent.nom}</p>
-                    <p className="agent-desc">{agent.desc}</p>
+                <div key={agent.id} style={{display:'flex',alignItems:'center',gap:'10px',padding:'8px 10px',background:'rgba(0,0,0,0.2)',borderRadius:'6px',borderLeft:`2px solid ${agent.statut==='online'?'#22ff66':agent.statut==='busy'?'#ffcc00':'#444'}`}}>
+                  <span style={{fontFamily:'monospace',fontSize:'11px',color:'#667',minWidth:'28px'}}>{agent.id}</span>
+                  <div style={{flex:1}}>
+                    <p style={{fontSize:'12px',fontWeight:500,margin:0}}>{agent.nom}</p>
+                    <p style={{fontSize:'10px',color:'#778',margin:0}}>{agent.desc}</p>
                   </div>
-                  <span className={`agent-dot ${agent.statut}`}></span>
+                  <span style={{width:'8px',height:'8px',borderRadius:'50%',background:agent.statut==='online'?'#22ff66':agent.statut==='busy'?'#ffcc00':'#444',boxShadow:agent.statut!=='idle'?`0 0 6px ${agent.statut==='online'?'#22ff66':'#ffcc00'}`:'none'}}></span>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="panel-glow">
-            <h3 className="panel-title">💳 COMPTE</h3>
-            <p className="solde-grand">{actuel ? fmt(actuel) : "—"}</p>
-            <form onSubmit={enregistrerSolde} className="mini-form">
-              <input type="number" step="0.01" placeholder="Nouveau solde" 
-                value={solde} onChange={e => setSolde(e.target.value)} />
-              <button type="submit">✓</button>
+          <div style={{background:'rgba(0,20,40,0.4)',border:'1px solid rgba(0,255,255,0.12)',borderRadius:'10px',padding:'14px'}}>
+            <h3 style={{fontSize:'13px',color:'#00ffff',margin:'0 0 12px',fontWeight:600}}>💳 COMPTE</h3>
+            <p style={{fontSize:'26px',fontWeight:800,color:'#00ffff',margin:'6px 0 12px'}}>{actuel ? fmt(actuel) : "—"}</p>
+            <form onSubmit={enregistrerSolde} style={{display:'flex',gap:'6px',margin:'10px 0'}}>
+              <input type="number" step="0.01" placeholder="Nouveau solde" value={solde} onChange={e => setSolde(e.target.value)} style={{flex:1,background:'rgba(0,0,0,0.3)',border:'1px solid #223',borderRadius:'4px',padding:'6px 8px',color:'#eef'}} />
+              <button type="submit" style={{background:'#00ffff',color:'#000',border:'none',borderRadius:'4px',padding:'6px 10px',cursor:'pointer',fontWeight:'bold'}}>✓</button>
             </form>
-            <a href={WITHDRAW_URL} target="_blank" rel="noreferrer" className="btn-block">
-              Demander un retrait
-            </a>
-            <form onSubmit={enregistrerRetrait} className="mini-form" style={{marginTop:10}}>
-              <input type="number" step="0.01" placeholder="Montant retiré" 
-                value={montant} onChange={e => setMontant(e.target.value)} />
-              <button type="submit">✓</button>
+            <a href={WITHDRAW_URL} target="_blank" rel="noreferrer" style={{display:'block',textAlign:'center',background:'#3fc3a8',color:'#050f19',fontWeight:'bold',padding:'10px',borderRadius:'6px',textDecoration:'none',margin:'10px 0'}}>Demander un retrait</a>
+            <form onSubmit={enregistrerRetrait} style={{display:'flex',gap:'6px',margin:'10px 0'}}>
+              <input type="number" step="0.01" placeholder="Montant retiré" value={montant} onChange={e => setMontant(e.target.value)} style={{flex:1,background:'rgba(0,0,0,0.3)',border:'1px solid #223',borderRadius:'4px',padding:'6px 8px',color:'#eef'}} />
+              <button type="submit" style={{background:'#00ffff',color:'#000',border:'none',borderRadius:'4px',padding:'6px 10px',cursor:'pointer',fontWeight:'bold'}}>✓</button>
             </form>
           </div>
 
-          <div className="panel-glow">
-            <h3 className="panel-title">📊 DERNIERS SIGNAUX</h3>
-            {signaux.length === 0 ? (
-              <p className="text-muted">Aucun signal</p>
-            ) : signaux.map(s => (
-              <div key={s.id} className="signal-mini">
+          <div style={{background:'rgba(0,20,40,0.4)',border:'1px solid rgba(0,255,255,0.12)',borderRadius:'10px',padding:'14px'}}>
+            <h3 style={{fontSize:'13px',color:'#00ffff',margin:'0 0 12px',fontWeight:600}}>📊 DERNIERS SIGNAUX</h3>
+            {signaux.length === 0 ? <p style={{color:'#778',fontSize:'14px'}}>Aucun signal</p> : signaux.map(s => (
+              <div key={s.id} style={{padding:'6px 0',borderBottom:'1px solid #223'}}>
                 <b>{s.direction}</b> {s.symbol}
               </div>
             ))}
           </div>
         </aside>
 
-        <main className="main-charts">
-          <div className="panel-glow full-height">
-            <div className="chart-header-bar">
-              <h3 className="panel-title">📊 MARCHÉ — XAUUSD / BTCUSD</h3>
-              <div className="chart-controls">
-                <span className="timeframe active">M15</span>
-                <span className="timeframe">H1</span>
-                <span className="timeframe">H4</span>
-                <span className="timeframe">D1</span>
-              </div>
-            </div>
-            <div className="main-chart-zone">
-              <div className="chart-card">
-                <p className="chart-title">PRIX & VOLUME</p>
-                <div className="chart-placeholder" style={{height: '260px'}}></div>
-              </div>
+        <main style={{display:'flex',flexDirection:'column',gap:'16px'}}>
+          <div style={{background:'rgba(0,20,40,0.4)',border:'1px solid rgba(0,255,255,0.12)',borderRadius:'10px',padding:'14px',minHeight:'300px'}}>
+            <h3 style={{fontSize:'13px',color:'#00ffff',margin:'0 0 12px',fontWeight:600}}>📊 MARCHÉ — XAUUSD / BTCUSD</h3>
+            <div style={{height:'260px',background:'rgba(0,0,0,0.2)',borderRadius:'6px',display:'flex',alignItems:'center',justifyContent:'center',color:'#555'}}>
+              Zone graphique TradingView
             </div>
           </div>
-
-          <div className="grid-duo">
-            <div className="panel-glow">
-              <p className="chart-title">VOLUME PROFIL</p>
-              <div className="chart-placeholder"></div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'16px'}}>
+            <div style={{background:'rgba(0,20,40,0.4)',border:'1px solid rgba(0,255,255,0.12)',borderRadius:'10px',padding:'14px'}}>
+              <p style={{fontSize:'12px',color:'#22ff66',margin:'0 0 8px'}}>VOLUME PROFIL</p>
+              <div style={{height:'100px',background:'rgba(0,0,0,0.2)',borderRadius:'4px'}}></div>
             </div>
-            <div className="panel-glow">
-              <p className="chart-title">ORDER FLOW / CVD</p>
-              <div className="chart-placeholder"></div>
-            </div>
-          </div>
-
-          <div className="grid-trio">
-            <div className="panel-glow">
-              <p className="chart-title">RSI / MOMENTUM</p>
-              <div className="chart-placeholder"></div>
-            </div>
-            <div className="panel-glow">
-              <p className="chart-title">LIQUIDITÉS</p>
-              <div className="chart-placeholder"></div>
-            </div>
-            <div className="panel-glow">
-              <p className="chart-title">TENDANCE</p>
-              <div className="chart-placeholder"></div>
+            <div style={{background:'rgba(0,20,40,0.4)',border:'1px solid rgba(0,255,255,0.12)',borderRadius:'10px',padding:'14px'}}>
+              <p style={{fontSize:'12px',color:'#ffcc00',margin:'0 0 8px'}}>ORDER FLOW / CVD</p>
+              <div style={{height:'100px',background:'rgba(0,0,0,0.2)',borderRadius:'4px'}}></div>
             </div>
           </div>
-
-          <div className="grid-duo">
-            <div className="panel-glow">
-              <p className="chart-title">PROFIT / RISQUE</p>
-              <div className="chart-placeholder"></div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:'16px'}}>
+            <div style={{background:'rgba(0,20,40,0.4)',border:'1px solid rgba(0,255,255,0.12)',borderRadius:'10px',padding:'14px'}}>
+              <p style={{fontSize:'12px',color:'#ff4488',margin:'0 0 8px'}}>RSI / MOMENTUM</p>
+              <div style={{height:'80px',background:'rgba(0,0,0,0.2)',borderRadius:'4px'}}></div>
             </div>
-            <div className="panel-glow">
-              <p className="chart-title">HISTORIQUE PERFORMANCE</p>
-              <div className="chart-placeholder"></div>
+            <div style={{background:'rgba(0,20,40,0.4)',border:'1px solid rgba(0,255,255,0.12)',borderRadius:'10px',padding:'14px'}}>
+              <p style={{fontSize:'12px',color:'#00aaff',margin:'0 0 8px'}}>LIQUIDITÉS</p>
+              <div style={{height:'80px',background:'rgba(0,0,0,0.2)',borderRadius:'4px'}}></div>
+            </div>
+            <div style={{background:'rgba(0,20,40,0.4)',border:'1px solid rgba(0,255,255,0.12)',borderRadius:'10px',padding:'14px'}}>
+              <p style={{fontSize:'12px',color:'#8844ff',margin:'0 0 8px'}}>TENDANCE</p>
+              <div style={{height:'80px',background:'rgba(0,0,0,0.2)',borderRadius:'4px'}}></div>
             </div>
           </div>
         </main>
 
-        <aside className="side-right">
-          <div className="panel-glow accent-cyan">
-            <h3 className="panel-title">📍 ZONES CLÉS</h3>
-            <div className="zone-item resistance">
+        <aside style={{display:'flex',flexDirection:'column',gap:'16px'}}>
+          <div style={{background:'rgba(0,20,40,0.4)',border:'1px solid rgba(0,255,255,0.3)',borderRadius:'10px',padding:'14px',boxShadow:'0 0 10px rgba(0,255,255,0.08)'}}>
+            <h3 style={{fontSize:'13px',color:'#00ffff',margin:'0 0 12px',fontWeight:600}}>📍 ZONES CLÉS</h3>
+            <div style={{display:'flex',justifyContent:'space-between',padding:'6px 0',borderBottom:'1px solid #223'}}>
               <span>RÉSISTANCE</span>
-              <span className="price-val">4150.00</span>
+              <span style={{color:'#ff4444',fontWeight:600}}>4150.00</span>
             </div>
-            <div className="zone-item support">
+            <div style={{display:'flex',justifyContent:'space-between',padding:'6px 0',borderBottom:'1px solid #223'}}>
               <span>SUPPORT</span>
-              <span className="price-val">4140.00</span>
+              <span style={{color:'#22ff66',fontWeight:600}}>4140.00</span>
             </div>
-            <div className="zone-item entry">
+            <div style={{display:'flex',justifyContent:'space-between',padding:'6px 0'}}>
               <span>POINT SNIPER</span>
-              <span className="price-val">4145.50</span>
+              <span style={{color:'#00ffff',fontWeight:600}}>4145.50</span>
             </div>
           </div>
 
-          <div className="panel-glow">
-            <h3 className="panel-title">🎮 CONTRÔLES</h3>
-            <button onClick={lancerAnalyseComplete} disabled={loading} 
-              className={`btn-main ${loading ? 'loading' : ''}`}>
+          <div style={{background:'rgba(0,20,40,0.4)',border:'1px solid rgba(0,255,255,0.12)',borderRadius:'10px',padding:'14px'}}>
+            <h3 style={{fontSize:'13px',color:'#00ffff',margin:'0 0 12px',fontWeight:600}}>🎮 CONTRÔLES</h3>
+            <button onClick={lancerAnalyseComplete} disabled={loading} style={{width:'100%',background:'#00ffff',color:'#000',border:'none',borderRadius:'6px',padding:'12px',fontWeight:'bold',cursor:'pointer',marginBottom:'10px',opacity:loading?0.7:1}}>
               {loading ? '⏳ ANALYSE EN COURS...' : '🔍 LANCER ANALYSE COMPLÈTE'}
             </button>
-            <div className="btn-duo">
-              <button className="btn-buy">✋ PRENDRE LE TRADE</button>
-              <button className="btn-skip">⏳ IGNORER</button>
+            <div style={{display:'flex',gap:'8px'}}>
+              <button style={{flex:1,background:'#22ff66',color:'#000',border:'none',borderRadius:'6px',padding:'10px',fontWeight:'bold',cursor:'pointer'}}>✋ PRENDRE</button>
+              <button style={{flex:1,background:'#ff4444',color:'#fff',border:'none',borderRadius:'6px',padding:'10px',fontWeight:'bold',cursor:'pointer'}}>⏳ IGNORER</button>
             </div>
           </div>
 
-          <div className="panel-glow">
-            <h3 className="panel-title">💭 DERNIÈRE PENSÉE IA</h3>
-            <p className="ia-thought">En attente de lancement de l'analyse...</p>
-            <div className="confidence-bar">
-              <span>Confiance</span>
-              <div className="bar-bg"><div className="bar-fill" style={{width:'0%'}}></div></div>
-            </div>
-          </div>
-
-          <div className="panel-glow">
-            <h3 className="panel-title">⚠️ JOURNAL</h3>
-            <div className="log-box">
-              <p className="log-line">[SYSTÈME] Prêt — en attente de commande</p>
-              <p className="log-line ok">[RISK GUARDIAN] Vérifications OK</p>
-              <p className="log-line wait">[DATA] Connexion source établie</p>
-            </div>
-          </div>
-        </aside>
-      </div>
-    </div>
-  );
-}
-
-const styleFuturiste = `
-* { box-sizing: border-box; margin: 0; padding: 0; }
-.futur-wrap { 
-  min-height: 100vh; 
-  background: linear-gradient(135deg, #050a12 0%, #0a1525 50%, #051020 100%);
-  color: #e6f0f8; 
-  font-family: 'Segoe UI', system-ui, sans-serif;
-  padding: 16px;
-}
-
-.futur-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  background: rgba(0, 20, 40, 0.7);
-  border: 1px solid rgba(0, 255, 255, 0.15);
-  border-radius: 12px;
-  padding: 14px 20px;
-  margin-bottom: 16px;
-  box-shadow: 0 0 15px rgba(0, 255, 255, 0.05);
-}
-.header-left .logo { 
-  font-size: 22px; 
-  font-weight: 800; 
-  color: #fff; 
-  letter-spacing: 1px;
-}
-.header-left .logo span { color: #00ffff; text-shadow: 0 0 8px #00ffff; }
-.status-system { 
-  font-size: 11px; 
-  color: #22ff66; 
-  background: rgba(34,255,102,0.1);
-  padding: 3px 10px;
-  border-radius: 12px;
-  margin-left: 12px;
-  border: 1px solid rgba(34,255,102,0.2);
-}
-.header-center { display: flex; gap: 16px; flex-wrap: wrap; }
-.price-ticker {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: rgba(0,0,0,0.3);
-  padding: 6px 14px;
-  border-radius: 8px;
-  border: 1px solid rgba(0,255,255,0.1);
-}
-.price-ticker .pair { font-weight: 600; color: #00ffff; font-size: 13px; }
-.price-ticker .price { font-weight: 700; font-size: 15px; }
-.change.up { color: #22ff66; font-size: 12px; }
-.change.down { color: #ff4444; font-size: 12px; }
-.time-live { color: #88aacc; font-size: 13px; font-family: monospace; }
-.btn-exit { 
-  background: rgba(255,68,68,0.15); 
-  color: #ff8888; 
-  border: 1px solid rgba(255,68,68,0.3);
-  padding: 8px 16px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.btn-exit:hover { background: rgba(255,68,68,0.25); }
-
-.futur-grid {
-  display: grid;
-  grid-template-columns: 260px 1fr 280px;
-  gap: 16px;
-}
-.side-left, .side-right { display: flex; flex-direction: column; gap: 16px; }
-.main-charts { display: flex; flex-direction: column; gap: 16px; }
-
-.panel-glow {
-  background: rgba(0, 20, 40, 0.4);
-  border: 1px solid rgba(0, 255, 255, 0.12);
-  border-radius: 10px;
-  padding: 14px;
-  box-shadow: inset 0 0 20px rgba(0, 255, 255, 0.02);
-  transition: all 0.25s;
-}
-.panel-glow:hover { border-color: rgba(0, 255, 255, 0.25); box-shadow: inset 0 0 25px rgba(0,255,255,0.04), 0 0 8px rgba(0,255,255,0.05); }
-.accent-cyan { border-color: rgba(0, 255, 255, 0.3); box-shadow: 0 0 10px rgba(0,255,255,0.08); }
-.panel-title { 
-  font-size: 13px; 
-  color: #00ffff; 
-  margin-bottom: 12px; 
-  font-weight: 600;
-  letter-spacing: 0.5px;
-}
-
-.agents-list { display: flex; flex-direction: column; gap: 8px; }
-.agent-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  background: rgba(0,0,0,0.2);
-  border-radius: 6px;
-  border-left: 2px solid #333;
-}
-.agent-item.online { border-left-color: #22ff66; }
-.agent-item.busy { border-left-color: #ffcc00; }
-.agent-item.idle { border-left-color: #555; opacity: 0.7; }
-.agent-id { font-family: monospace; font-size: 11px; color: #667; min-width: 28px; }
-.agent-info { flex: 1; }
-.agent-name { font-size: 12px; font-weight: 500; }
-.agent-desc { font-size: 10px; color: #778; }
-.agent-dot { 
-  width: 8px; height: 8px; border-radius: 50%; 
-  animation: pulse 2s infinite;
-}
-.agent-dot.online { background: #22ff66; box-shadow: 0 0 6px #22ff66; }
-.agent-dot.busy { background: #ffcc00; box-shadow: 0 0 6px #ffcc00; }
-.agent-dot.idle { background: #444; animation: none; }
-@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
-
-.solde-grand { font-size: 26px; font-weight: 800; color: #00ffff; margin: 6px 0 12px; text-shadow: 0 0 6px rgba(0,255,255,0.3); }
-.mini-form { display: flex; gap: 6px; margin: 10px 0; }
-.mini-form input { 
-  flex:1; background: rgba(0,0,0,0.3); border: 1px solid #223; 
-  border-radius: 4px; padding: 6px 8px; color: #eef; font-size: 13px;
-}
-.mini-form button { 
-  background: #00ffff; color: #000; border: none; 
-  border-radius: 4px; padding: 6px 10px; cursor: pointer; font-weight: bold;
-}
-.btn-block {
-  display: block; text-align: center;
-  background: #3fc3a8; color: #050f19; font-weight: bold;
+          <div style={{background:'rgba(0,20,40,0.4)',border:'1px solid rgba(0,255,255,0.12)',borderRadius:'10px',padding:'14px'}}>
+            <h3 style={{fontSize:'13px',color:'#00ffff',margin:'0 0 12px',fontWeight:600}}>💭 DERNIÈRE PENSÉE IA</h3>
+            <p style={{fontSize:'13px',color:'#b0d0e0',fontStyle:'italic',margin:'0 0 10px'}}>En attente de lancement de l'analyse...</p>
+            <div>
+              <span style={{fontSize:'12px
