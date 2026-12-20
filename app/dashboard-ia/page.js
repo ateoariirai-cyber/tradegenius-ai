@@ -199,7 +199,7 @@ export default function DashboardIA() {
 
       if (action === "TRADE_READY" && result?.signal) {
         setPendingTrade((prev) => {
-          if (prev) return prev; // ne pas écraser une confirmation en cours
+          if (prev) return prev;
           return {
             symbol,
             signal: result.signal,
@@ -709,4 +709,54 @@ export default function DashboardIA() {
             <div className="dia-agents-list">
               {AGENTS.map((agent) => {
                 const st = agentsState[agent.id] || { status: "idle", message: "En attente" };
-                const isBusy = runningAgentId === agent.id
+                const isBusy = runningAgentId === agent.id || st.status === "running";
+                const dotColor =
+                  st.status === "ok"
+                    ? "#00e6a8"
+                    : st.status === "veto"
+                    ? "#ff5f9e"
+                    : st.status === "error"
+                    ? "#ff4d6d"
+                    : st.status === "running"
+                    ? "#f7b731"
+                    : "#6f9cc4";
+
+                return (
+                  <div key={agent.id} className={`dia-agent-card dia-agent-${st.status}`}>
+                    <div className="dia-agent-head">
+                      <span className="dia-agent-step">{agent.step}</span>
+                      <span className="dia-agent-name">{agent.name}</span>
+                      <span
+                        className="dia-dot"
+                        style={{
+                          background: dotColor,
+                          boxShadow: `0 0 8px ${dotColor}`,
+                        }}
+                      />
+                    </div>
+
+                    <div className="dia-agent-role">{agent.role}</div>
+
+                    <div className="dia-agent-foot">
+                      <span className="dia-agent-msg" title={st.message}>
+                        {st.message}
+                      </span>
+                      <button
+                        type="button"
+                        className="dia-btn-agent"
+                        disabled={runningGlobal || isBusy}
+                        onClick={() => handleRunAgent(agent.id)}
+                      >
+                        {isBusy ? "..." : "Lancer"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
