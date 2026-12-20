@@ -174,17 +174,25 @@ return (
         </section>
         <aside className="side">
 
-          {/* ✅ NOUVELLE CARTE FUTURISTE — ZONES CLÉS + BOUTONS */}
-          <section className="card" style={{border: '1px solid #00ffff', boxShadow: '0 0 6px #00ffff'}}>
-            <h2 style={{color: '#00ffff'}}>📍 Zones Clés</h2>
-            <p>🔴 Résistance : <span style={{color:'#ff4444'}}>4150.00</span></p>
-            <p>🟢 Support : <span style={{color:'#22ff66'}}>4140.00</span></p>
-            <div style={{display:'flex',gap:'8px',marginTop:'12px'}}>
-              <button onClick={lancerAnalyse} disabled={loadingIA} style={{background:'#00ffff',color:'#10181f',fontWeight:'bold',flex:1}}>
-                {loadingIA ? '⏳' : '🔍 Analyser'}
+          {/* ✅ CARTE FUTURISTE — SYSTÈME IA */}
+          <section className="card ai-panel">
+            <h2 className="ai-title">🤖 SYSTÈME IA</h2>
+            <div className="ai-status">
+              <p className="ai-thought">💭 En attente de lancement…</p>
+              <p className="ai-confidence">📊 Confiance : <span>-- %</span></p>
+              <p className="ai-state">🟢 État : <span>Prêt</span></p>
+              <p className="ai-time">⏱️ Mise à jour : <span>--:--</span></p>
+            </div>
+            <hr className="ai-divider" />
+            <h3 className="zones-title">📍 Zones Clés</h3>
+            <p className="zone-resistance">🔴 Résistance : <span>4150.00</span></p>
+            <p className="zone-support">🟢 Support : <span>4140.00</span></p>
+            <div className="ai-buttons">
+              <button onClick={lancerAnalyse} disabled={loadingIA} className="btn-analyse">
+                {loadingIA ? '⏳ Analyse...' : '🔍 Analyser'}
               </button>
-              <button style={{background:'#22ff66',color:'#10181f',fontWeight:'bold',flex:1}}>✋ Prendre</button>
-              <button style={{background:'#ff4444',color:'white',fontWeight:'bold',flex:1}}>⏳ Ignorer</button>
+              <button className="btn-take">✋ Prendre</button>
+              <button className="btn-ignore">⏳ Ignorer</button>
             </div>
           </section>
 
@@ -250,6 +258,29 @@ input{flex:1;min-width:0;min-height:48px;padding:0 12px;font-size:16px;border-ra
 button,.btn{min-height:48px;padding:0 16px;font-size:16px;border-radius:8px;border:1px solid #2b3946;background:#18232c;color:#e6edf2;cursor:pointer}
 .btn{display:flex;align-items:center;justify-content:center;text-decoration:none;background:#3fc3a8;color:#10181f;font-weight:700;margin:10px 0}
 .tabs{display:flex;gap:8px}.tabs .on{background:#e6edf2;color:#10181f}
+
+/* ✅ STYLE FUTURISTE — CARTE SYSTÈME IA */
+.ai-panel{border:1px solid #00ffff;box-shadow:0 0 12px #00ffff,inset 0 0 10px rgba(0,255,255,0.08);background:linear-gradient(135deg,rgba(0,30,45,0.98),rgba(5,20,35,0.95))}
+.ai-title{color:#00ffff;font-size:17px;font-weight:700;text-shadow:0 0 6px #00ffff;letter-spacing:1px}
+.ai-status p{margin:6px 0;font-size:14px}
+.ai-thought{color:#b0d0e0;font-style:italic}
+.ai-confidence span{color:#ffcc00;font-weight:600;text-shadow:0 0 4px #ffcc00}
+.ai-state span{color:#22ff66;font-weight:600;text-shadow:0 0 4px #22ff66}
+.ai-time span{color:#88aacc}
+.ai-divider{border:none;border-top:1px solid rgba(0,255,255,0.25);margin:12px 0}
+.zones-title{color:#00ffff;font-size:15px;margin-bottom:8px}
+.zone-resistance{margin:4px 0}
+.zone-resistance span{color:#ff4444;font-weight:600;text-shadow:0 0 4px #ff4444}
+.zone-support{margin:4px 0}
+.zone-support span{color:#22ff66;font-weight:600;text-shadow:0 0 4px #22ff66}
+.ai-buttons{display:flex;gap:8px;margin-top:14px}
+.btn-analyse{flex:1;background:#00ffff;color:#050f19;font-weight:700;border:none;box-shadow:0 0 8px #00ffff;transition:all 0.2s}
+.btn-analyse:hover{box-shadow:0 0 15px #00ffff;transform:translateY(-1px)}
+.btn-take{flex:1;background:#22ff66;color:#050f19;font-weight:700;border:none;box-shadow:0 0 8px #22ff66;transition:all 0.2s}
+.btn-take:hover{box-shadow:0 0 15px #22ff66;transform:translateY(-1px)}
+.btn-ignore{flex:1;background:#ff4444;color:white;font-weight:700;border:none;box-shadow:0 0 8px #ff4444;transition:all 0.2s}
+.btn-ignore:hover{box-shadow:0 0 15px #ff4444;transform:translateY(-1px)}
+
 @media (min-width:1024px){
  .wrap{padding:20px 28px}
  .grid{grid-template-columns:minmax(0,2fr) minmax(320px,1fr);align-items:start}
