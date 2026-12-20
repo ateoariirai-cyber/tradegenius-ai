@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { supabase } from "../supabase";
 import { fetchMarketPrice, fetchHistoricalData } from "../../lib/data-engine";
 import { calculateAllIndicators } from "../../lib/indicators-engine";
@@ -9,71 +9,16 @@ import "./dashboard-ia.css";
 
 const SYMBOLS = ["BTCUSD", "XAUUSD", "EURUSD", "GBPUSD", "US30", "NAS100"];
 
-// Les 9 cartes demandées, mappées sur les logs réels de orchestrateTradingCycle
 const AGENTS = [
-  {
-    id: "risk_guardian",
-    step: "0️⃣",
-    name: "Risk Guardian",
-    role: "Veto absolu — peut bloquer tout le cycle",
-    patterns: ["[Risk Guardian]"],
-  },
-  {
-    id: "data_engine",
-    step: "0.5️⃣",
-    name: "Data Engine",
-    role: "Vérifie que les données marché sont LIVE (jamais simulées)",
-    patterns: ["[Data Engine]"],
-  },
-  {
-    id: "news_intelligence",
-    step: "1️⃣",
-    name: "News Intelligence",
-    role: "Bloque les trades autour des annonces économiques",
-    patterns: ["[News Intelligence]"],
-  },
-  {
-    id: "liquidity_hunter",
-    step: "2️⃣",
-    name: "Liquidity Hunter",
-    role: "Détecte les sweeps M5 (preuve, pas un ordre)",
-    patterns: ["[Liquidity Hunter]"],
-  },
-  {
-    id: "volume_sniper",
-    step: "3️⃣",
-    name: "Volume Sniper",
-    role: "Profil de volume + absorption M15 / M5",
-    patterns: ["[Volume Sniper]"],
-  },
-  {
-    id: "market_intel",
-    step: "4️⃣",
-    name: "Market Intel + Technical",
-    role: "Textes IA informatifs (Market Intelligence + Technical Analyst)",
-    patterns: ["[Market Intelligence]", "[Technical Analyst]"],
-  },
-  {
-    id: "order_flow",
-    step: "5️⃣",
-    name: "Order Flow / Stratégie",
-    role: "Moteur de stratégie : propose BUY / SELL / NO_TRADE",
-    patterns: ["[Moteur de Stratégie]"],
-  },
-  {
-    id: "trailing_stop",
-    step: "6️⃣",
-    name: "Trailing Stop / Risk & Exécution",
-    role: "SL, lot et TP décidés par l’exécuteur (PC)",
-    patterns: ["[Risk Engine]", "[Execution Trader]"],
-  },
-  {
-    id: "sniper_entry",
-    step: "7️⃣",
-    name: "Sniper Entry / Validation finale",
-    role: "BVS + Validation + AI Supervisor : confirme ou annule",
-    patterns: ["[BVS]", "[Validation]", "[AI Supervisor]"],
-  },
+  { id: "risk_guardian", step: "0️⃣", name: "Risk Guardian", role: "Veto absolu — peut bloquer tout le cycle", patterns: ["[Risk Guardian]"] },
+  { id: "data_engine", step: "0.5️⃣", name: "Data Engine", role: "Vérifie que les données marché sont LIVE (jamais simulées)", patterns: ["[Data Engine]"] },
+  { id: "news_intelligence", step: "1️⃣", name: "News Intelligence", role: "Bloque les trades autour des annonces économiques", patterns: ["[News Intelligence]"] },
+  { id: "liquidity_hunter", step: "2️⃣", name: "Liquidity Hunter", role: "Détecte les sweeps M5 (preuve, pas un ordre)", patterns: ["[Liquidity Hunter]"] },
+  { id: "volume_sniper", step: "3️⃣", name: "Volume Sniper", role: "Profil de volume + absorption M15 / M5", patterns: ["[Volume Sniper]"] },
+  { id: "market_intel", step: "4️⃣", name: "Market Intel + Technical", role: "Textes IA informatifs (Market Intelligence + Technical Analyst)", patterns: ["[Market Intelligence]", "[Technical Analyst]"] },
+  { id: "order_flow", step: "5️⃣", name: "Order Flow / Stratégie", role: "Moteur de stratégie : propose BUY / SELL / NO_TRADE", patterns: ["[Moteur de Stratégie]"] },
+  { id: "trailing_stop", step: "6️⃣", name: "Trailing Stop / Risk & Exécution", role: "SL, lot et TP décidés par l'exécuteur (PC)", patterns: ["[Risk Engine]", "[Execution Trader]"] },
+  { id: "sniper_entry", step: "7️⃣", name: "Sniper Entry / Validation finale", role: "BVS + Validation + AI Supervisor : confirme ou annule", patterns: ["[BVS]", "[Validation]", "[AI Supervisor]"] },
 ];
 
 function generatePreviewCandles(count = 42, base = 65000) {
@@ -95,16 +40,16 @@ function generatePreviewCandles(count = 42, base = 65000) {
 export default function DashboardIA() {
   const [symbol, setSymbol] = useState("BTCUSD");
   const [candles, setCandles] = useState(() => generatePreviewCandles(42, 65000));
-  const [dataSource, setDataSource] = useState("APERÇU (non réel) — lance le cycle pour charger LIVE");
+  const [dataSource, setDataSource] = useState("APERÇU — lance le cycle pour charger LIVE");
+  const [livePrice, setLivePrice] = useState(null);
+
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [lastAutoRun, setLastAutoRun] = useState(null);
 
   const [agentsState, setAgentsState] = useState(() => {
     const init = {};
     AGENTS.forEach((a) => {
-      init[a.id] = {
-        status: "idle",
-        message: "En attente du cycle réel",
-        updatedAt: null,
-      };
+      init[a.id] = { status: "idle", message: "En attente du cycle réel", updatedAt: null };
     });
     return init;
   });
@@ -121,46 +66,38 @@ export default function DashboardIA() {
     veto: false,
   });
 
-  // Supabase : agents_trading
-  const [dbAgents, setDbAgents] = useState([]);
-  const [dbAgentsError, setDbAgentsError] = useState("");
+  const [pendingTrade, setPendingTrade] = useState(null);
+  const [tradeConfirmed, setTradeConfirmed] = useState(false);
+  const [executingTrade, setExecutingTrade] = useState(false);
+  const [executionMessage, setExecutionMessage] = useState("");
 
-  // Supabase : signaux_marche (comme app/signaux/page.js)
+  const [dbAgents, setDbAgents] = useState([]);
   const [signaux, setSignaux] = useState([]);
   const [signauxError, setSignauxError] = useState("");
 
+  const busyRef = useRef(false);
+  useEffect(() => {
+    busyRef.current = runningGlobal || Boolean(runningAgentId);
+  }, [runningGlobal, runningAgentId]);
+
   const chargerAgentsSupabase = useCallback(async () => {
-    try {
-      const { data, error } = await supabase
-        .from("agents_trading")
-        .select("*")
-        .order("cree_le", { ascending: false });
-      if (error) {
-        setDbAgentsError(error.message);
-      } else {
-        setDbAgentsError("");
-        setDbAgents(data || []);
-      }
-    } catch (e) {
-      setDbAgentsError(e?.message || "Erreur Supabase agents_trading");
-    }
+    const { data } = await supabase
+      .from("agents_trading")
+      .select("*")
+      .order("cree_le", { ascending: false });
+    setDbAgents(data || []);
   }, []);
 
   const chargerSignauxSupabase = useCallback(async () => {
-    try {
-      const { data, error } = await supabase
-        .from("signaux_marche")
-        .select("*, agents_ia(nom_agent)")
-        .order("cree_le", { ascending: false })
-        .limit(5);
-      if (error) {
-        setSignauxError(error.message);
-      } else {
-        setSignauxError("");
-        setSignaux(data || []);
-      }
-    } catch (e) {
-      setSignauxError(e?.message || "Erreur Supabase signaux_marche");
+    const { data, error } = await supabase
+      .from("signaux_marche")
+      .select("*, agents_ia(nom_agent)")
+      .order("cree_le", { ascending: false })
+      .limit(8);
+    if (error) setSignauxError(error.message);
+    else {
+      setSignauxError("");
+      setSignaux(data || []);
     }
   }, []);
 
@@ -169,184 +106,238 @@ export default function DashboardIA() {
     chargerSignauxSupabase();
   }, [chargerAgentsSupabase, chargerSignauxSupabase]);
 
-  // Stats dérivées des bougies affichées
+  useEffect(() => {
+    const channel = supabase
+      .channel("dashboard-ia-realtime")
+      .on("postgres_changes", { event: "*", schema: "public", table: "signaux_marche" }, () => {
+        chargerSignauxSupabase();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "account_snapshots" }, () => {})
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [chargerSignauxSupabase]);
+
+  // Prix LIVE Binance toutes les 10 secondes
+  useEffect(() => {
+    let stopped = false;
+    const tick = async () => {
+      if (symbol !== "BTCUSD") {
+        setLivePrice(null);
+        return;
+      }
+      try {
+        const res = await fetch("https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT");
+        if (!res.ok) return;
+        const j = await res.json();
+        const p = parseFloat(j.price);
+        if (!stopped && Number.isFinite(p)) setLivePrice(p);
+      } catch (_) {}
+    };
+    tick();
+    const iv = setInterval(tick, 10000);
+    return () => {
+      stopped = true;
+      clearInterval(iv);
+    };
+  }, [symbol]);
+
   const chartStats = useMemo(() => {
-    if (!candles.length) {
-      return { min: 0, max: 1, lastPrice: 0, changePct: 0 };
-    }
+    if (!candles.length) return { min: 0, max: 1, lastPrice: 0, changePct: 0 };
     const highs = candles.map((c) => c.high);
     const lows = candles.map((c) => c.low);
     const max = Math.max(...highs);
     const min = Math.min(...lows);
     const first = candles[0].open;
-    const lastPrice = candles[candles.length - 1].close;
+    const lastPrice = livePrice ?? candles[candles.length - 1].close;
     const changePct = (((lastPrice - first) / first) * 100).toFixed(2);
     return { min, max, lastPrice, changePct };
-  }, [candles]);
+  }, [candles, livePrice]);
 
-  // Met à jour les 9 cartes à partir des logs réels du cycle
-  const applyCycleResult = useCallback((result) => {
-    const logs = result?.logs || [];
+  const applyCycleResult = useCallback(
+    (result) => {
+      const logs = result?.logs || [];
+      const getLines = (patterns) => logs.filter((line) => patterns.some((p) => line.includes(p)));
 
-    const getLines = (patterns) =>
-      logs.filter((line) => patterns.some((p) => line.includes(p)));
-
-    setAgentsState((prev) => {
-      const next = { ...prev };
-
-      AGENTS.forEach((agent) => {
-        const lines = getLines(agent.patterns);
-        let msg =
-          lines.length > 0
-            ? lines.join("  |  ")
-            : "Non exécuté (cycle interrompu avant cet agent).";
-
-        let status = lines.length > 0 ? "ok" : "idle";
-        const lower = msg.toLowerCase();
-
-        if (
-          lower.includes("⛔") ||
-          lower.includes("bloqué") ||
-          lower.includes("bloque") ||
-          lower.includes("veto") ||
-          lower.includes("no_trade") ||
-          lower.includes("annulé") ||
-          lower.includes("interrompu")
-        ) {
-          status = agent.id === "risk_guardian" ? "veto" : "error";
-        }
-
-        if (agent.id === "trailing_stop" && result?.tp) {
-          msg += `  |  TP: ${JSON.stringify(result.tp)}`;
-        }
-
-        if (agent.id === "sniper_entry") {
-          msg += `  |  Action finale: ${result?.action || "?"}${
-            result?.signal ? ` (${result.signal})` : ""
-          }`;
-        }
-
-        next[agent.id] = {
-          status,
-          message: msg,
-          updatedAt: new Date().toISOString(),
-        };
+      setAgentsState((prev) => {
+        const next = { ...prev };
+        AGENTS.forEach((agent) => {
+          const lines = getLines(agent.patterns);
+          let msg = lines.length > 0 ? lines.join("  |  ") : "Non exécuté (cycle interrompu avant cet agent).";
+          let status = lines.length > 0 ? "ok" : "idle";
+          const lower = msg.toLowerCase();
+          if (
+            lower.includes("⛔") ||
+            lower.includes("bloqué") ||
+            lower.includes("veto") ||
+            lower.includes("no_trade") ||
+            lower.includes("annulé") ||
+            lower.includes("interrompu")
+          ) {
+            status = agent.id === "risk_guardian" ? "veto" : "error";
+          }
+          if (agent.id === "trailing_stop" && result?.tp) msg += `  |  TP: ${JSON.stringify(result.tp)}`;
+          if (agent.id === "sniper_entry") {
+            msg += `  |  Action finale: ${result?.action || "?"}${result?.signal ? ` (${result.signal})` : ""}`;
+          }
+          next[agent.id] = { status, message: msg, updatedAt: new Date().toISOString() };
+        });
+        return next;
       });
 
-      return next;
-    });
+      const action = result?.action || "WAIT";
+      const veto = action === "NO_TRADE" || action === "BLOCKED";
 
-    const action = result?.action || "WAIT";
-    const veto = action === "NO_TRADE" || action === "BLOCKED";
+      setLastDecision({
+        action: action === "TRADE_READY" ? `SIGNAL ${result?.signal || ""}` : action,
+        risk: "<= 1.00%",
+        confidence: "cycle réel",
+        veto,
+      });
 
-    setLastDecision({
-      action:
-        action === "TRADE_READY"
-          ? `SIGNAL ${result?.signal || ""}`
-          : action,
-      risk: "<= 1.00%",
-      confidence: "cycle réel",
-      veto,
-    });
-  }, []);
-
-  // Lance le VRAI cycle : data-engine -> indicators-engine -> orchestrateTradingCycle
-  const runEngineCycle = async (focusAgentId = null) => {
-    if (runningGlobal || runningAgentId) return;
-
-    if (focusAgentId) setRunningAgentId(focusAgentId);
-    else setRunningGlobal(true);
-
-    setCycleError("");
-
-    AGENTS.forEach((a) => {
-      setAgentsState((prev) => ({
-        ...prev,
-        [a.id]: {
-          ...prev[a.id],
-          status: "running",
-          message: "Cycle réel en cours...",
-        },
-      }));
-    });
-
-    try {
-      const priceData = await fetchMarketPrice(symbol);
-
-      const [candles1h, candlesM15, candlesM5, candlesM1] = await Promise.all([
-        fetchHistoricalData(symbol, "1h", 200),
-        fetchHistoricalData(symbol, "15m", 200),
-        fetchHistoricalData(symbol, "5m", 200),
-        fetchHistoricalData(symbol, "1m", 200),
-      ]);
-
-      const indicators = calculateAllIndicators(candles1h);
-
-      // Mise à jour du graphique avec de vraies bougies M15 si disponibles
-      if (candlesM15.length > 0) {
-        const realCandles = candlesM15.slice(-42).map((c) => ({
-          open: c.open,
-          close: c.close,
-          high: c.high,
-          low: c.low,
-          vol: c.volume,
-          up: c.close >= c.open,
-        }));
-        setCandles(realCandles);
-        setDataSource(`${priceData.source || "LIVE"} — ${priceData.status}`);
-      } else {
-        setDataSource(`${priceData.source || "N/A"} — ${priceData.status}`);
+      if (action === "TRADE_READY" && result?.signal) {
+        setPendingTrade((prev) => {
+          if (prev) return prev; // ne pas écraser une confirmation en cours
+          return {
+            symbol,
+            signal: result.signal,
+            price: livePrice ?? chartStats.lastPrice,
+            tp: result.tp || null,
+            bvs: result.bvs || null,
+            createdAt: new Date().toISOString(),
+          };
+        });
       }
+    },
+    [symbol, livePrice, chartStats]
+  );
 
-      const marketData = {
-        symbol,
-        status: priceData.status,
-        price: priceData.price,
-        candles: candles1h,
-        candlesM15,
-        candlesM5,
-        candlesM1,
-        indicators: indicators.error ? {} : indicators,
-        accountBalance: 10000, // fallback ; à remplacer par le solde MT5 réel si dispo
-        spread: symbol === "BTCUSD" ? 1 : 0.2,
-      };
-
-      const result = await orchestrateTradingCycle(marketData);
-
-      setLastCycle(result);
-      applyCycleResult(result);
-
-      // Rafraîchit Supabase après le cycle
-      chargerSignauxSupabase();
-      chargerAgentsSupabase();
-    } catch (err) {
-      console.error("Erreur cycle réel:", err);
-      setCycleError(err?.message || "Erreur lors du cycle réel");
+  const runEngineCycle = useCallback(
+    async (focusAgentId = null, isAuto = false) => {
+      if (busyRef.current) return;
+      if (focusAgentId) setRunningAgentId(focusAgentId);
+      else setRunningGlobal(true);
+      setCycleError("");
+      if (isAuto) setLastAutoRun(new Date());
 
       AGENTS.forEach((a) => {
         setAgentsState((prev) => ({
           ...prev,
-          [a.id]: {
-            ...prev[a.id],
-            status: "error",
-            message: err?.message || "Erreur moteur",
-          },
+          [a.id]: { ...prev[a.id], status: "running", message: "Cycle réel en cours..." },
         }));
       });
-    } finally {
-      setRunningGlobal(false);
-      setRunningAgentId(null);
-    }
-  };
+
+      try {
+        const priceData = await fetchMarketPrice(symbol);
+        const [candles1h, candlesM15, candlesM5, candlesM1] = await Promise.all([
+          fetchHistoricalData(symbol, "1h", 200),
+          fetchHistoricalData(symbol, "15m", 200),
+          fetchHistoricalData(symbol, "5m", 200),
+          fetchHistoricalData(symbol, "1m", 200),
+        ]);
+
+        const indicators = calculateAllIndicators(candles1h);
+
+        if (candlesM15.length > 0) {
+          const realCandles = candlesM15.slice(-42).map((c) => ({
+            open: c.open,
+            close: c.close,
+            high: c.high,
+            low: c.low,
+            vol: c.volume,
+            up: c.close >= c.open,
+          }));
+          setCandles(realCandles);
+        }
+        setDataSource(`${priceData.source || "N/A"} — ${priceData.status}`);
+
+        const marketData = {
+          symbol,
+          status: priceData.status,
+          price: priceData.price,
+          candles: candles1h,
+          candlesM15,
+          candlesM5,
+          candlesM1,
+          indicators: indicators.error ? {} : indicators,
+          accountBalance: 10000,
+          spread: symbol === "BTCUSD" ? 1 : 0.2,
+        };
+
+        const result = await orchestrateTradingCycle(marketData);
+        setLastCycle(result);
+        applyCycleResult(result);
+        chargerSignauxSupabase();
+        chargerAgentsSupabase();
+      } catch (err) {
+        setCycleError(err?.message || "Erreur lors du cycle réel");
+        AGENTS.forEach((a) => {
+          setAgentsState((prev) => ({
+            ...prev,
+            [a.id]: { ...prev[a.id], status: "error", message: err?.message || "Erreur moteur" },
+          }));
+        });
+      } finally {
+        setRunningGlobal(false);
+        setRunningAgentId(null);
+      }
+    },
+    [symbol, applyCycleResult, chargerSignauxSupabase, chargerAgentsSupabase]
+  );
+
+  // Auto-refresh toutes les 10 secondes
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const iv = setInterval(() => {
+      runEngineCycle(null, true);
+    }, 10000);
+    return () => clearInterval(iv);
+  }, [autoRefresh, runEngineCycle]);
 
   const handleRunAgent = (agentId) => runEngineCycle(agentId);
   const handleRunAll = () => runEngineCycle(null);
 
+  const handleExecuteTrade = async () => {
+    if (!pendingTrade || !tradeConfirmed || executingTrade) return;
+    setExecutingTrade(true);
+    setExecutionMessage("");
+
+    try {
+      const { error } = await supabase.from("signaux_marche").insert([
+        {
+          type_signal: pendingTrade.signal,
+          prix_entree: pendingTrade.price,
+          stop_loss: null,
+          take_profit: pendingTrade.tp?.tp ?? null,
+          commentaire_ia: `Confirmé manuellement — ${pendingTrade.symbol} ${pendingTrade.signal} à ${pendingTrade.price}`,
+        },
+      ]);
+
+      if (error) throw error;
+
+      setExecutionMessage("✅ Trade confirmé et transmis. Ton exécuteur PC/MT5 va le prendre en charge.");
+      setPendingTrade(null);
+      setTradeConfirmed(false);
+      chargerSignauxSupabase();
+    } catch (err) {
+      setExecutionMessage(`❌ Erreur lors de la confirmation : ${err.message}`);
+    } finally {
+      setExecutingTrade(false);
+    }
+  };
+
+  const handleCancelTrade = () => {
+    setPendingTrade(null);
+    setTradeConfirmed(false);
+    setExecutionMessage("❌ Trade annulé par vous.");
+  };
+
   const chartW = 760;
   const chartH = 220;
   const priceSpan = Math.max(1, chartStats.max - chartStats.min);
-  const yOf = (price) =>
-    chartH - ((price - chartStats.min) / priceSpan) * (chartH - 30) - 15;
+  const yOf = (price) => chartH - ((price - chartStats.min) / priceSpan) * (chartH - 30) - 15;
 
   return (
     <div className="dia-root">
@@ -358,6 +349,19 @@ export default function DashboardIA() {
         </div>
 
         <div className="dia-topbar-actions">
+          <button
+            type="button"
+            onClick={() => setAutoRefresh((v) => !v)}
+            className="dia-btn-agent"
+            style={{
+              background: autoRefresh ? "rgba(0,230,168,0.18)" : "rgba(255,77,109,0.18)",
+              borderColor: autoRefresh ? "#00e6a8" : "#ff4d6d",
+              color: autoRefresh ? "#00e6a8" : "#ff4d6d",
+            }}
+          >
+            {autoRefresh ? "🟢 Temps réel auto (10s) ON" : "🔴 Temps réel auto OFF"}
+          </button>
+
           <select
             className="dia-select"
             value={symbol}
@@ -381,19 +385,60 @@ export default function DashboardIA() {
         </div>
       </header>
 
-      {/* Bandeau source données */}
-      <div
-        style={{
-          margin: "6px 0 10px",
-          fontSize: 11,
-          color: symbol === "BTCUSD" ? "#5ee7ff" : "#f7b731",
-        }}
-      >
+      <div style={{ margin: "6px 0 10px", fontSize: 11, color: symbol === "BTCUSD" ? "#5ee7ff" : "#f7b731" }}>
         Source données : <strong>{dataSource}</strong>
-        {symbol === "XAUUSD" && (
-          <> — XAUUSD nécessite le pont MT5 (Data Engine renvoie UNAVAILABLE).</>
+        {livePrice && (
+          <>
+            {" "}— Prix LIVE Binance : <strong>{livePrice.toFixed(2)}</strong>
+          </>
         )}
+        {lastAutoRun && <> — Dernier auto-refresh : {lastAutoRun.toLocaleTimeString()}</>}
       </div>
+
+      {pendingTrade && (
+        <section className="dia-panel" style={{ marginBottom: 12, borderColor: "#f7b731" }}>
+          <div className="dia-panel-header">
+            <span className="dia-panel-title">
+              ⚠️ Confirmation manuelle requise — vous avez le dernier mot
+            </span>
+          </div>
+          <div style={{ fontSize: 13, color: "#dceeff", marginBottom: 8 }}>
+            Le cycle a renvoyé un signal <strong>{pendingTrade.signal}</strong> sur{" "}
+            <strong>{pendingTrade.symbol}</strong> à{" "}
+            <strong>{typeof pendingTrade.price === "number" ? pendingTrade.price.toFixed(2) : pendingTrade.price}</strong>.
+            {pendingTrade.tp && <> TP proposé : <strong>{JSON.stringify(pendingTrade.tp)}</strong>.</>}
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, marginBottom: 8 }}>
+            <input
+              type="checkbox"
+              checked={tradeConfirmed}
+              onChange={(e) => setTradeConfirmed(e.target.checked)}
+            />
+            Je confirme vouloir exécuter ce trade manuellement.
+          </label>
+          <div style={{ display: "flex", gap: 10 }}>
+            <button
+              type="button"
+              className="dia-btn-primary"
+              disabled={!tradeConfirmed || executingTrade}
+              onClick={handleExecuteTrade}
+            >
+              {executingTrade ? "⏳ Transmission..." : "✅ Confirmer et exécuter"}
+            </button>
+            <button
+              type="button"
+              className="dia-btn-agent"
+              onClick={handleCancelTrade}
+              disabled={executingTrade}
+            >
+              ❌ Annuler
+            </button>
+          </div>
+          {executionMessage && (
+            <div style={{ marginTop: 8, fontSize: 12, color: "#9fc3e0" }}>{executionMessage}</div>
+          )}
+        </section>
+      )}
 
       <section className="dia-metrics">
         <div className="dia-metric-box">
@@ -430,7 +475,6 @@ export default function DashboardIA() {
       </section>
 
       <div className="dia-grid">
-        {/* COLONNE GAUCHE */}
         <aside className="dia-left">
           <div className="dia-panel dia-radar-panel">
             <div className="dia-panel-title">Radar IA / Supervision</div>
@@ -507,33 +551,6 @@ export default function DashboardIA() {
             </div>
           </div>
 
-          {/* Agents Supabase */}
-          <div className="dia-panel">
-            <div className="dia-panel-header">
-              <span className="dia-panel-title">Agents Supabase (agents_trading)</span>
-              <span className="dia-count-badge">{dbAgents.length}</span>
-            </div>
-            {dbAgentsError ? (
-              <div className="dia-agent-msg" style={{ color: "#ff4d6d" }}>
-                Erreur : {dbAgentsError}
-              </div>
-            ) : dbAgents.length === 0 ? (
-              <div className="dia-agent-msg">Aucun agent dans Supabase.</div>
-            ) : (
-              <div className="dia-risk-list">
-                {dbAgents.slice(0, 5).map((ag) => (
-                  <div key={ag.id} className="dia-risk-item">
-                    <span title={`${ag.type_agent} | ${ag.time_frame}`}>{ag.nom_agent}</span>
-                    <strong style={{ color: "#5ee7ff" }}>
-                      {ag.paire_marche} · {ag.time_frame}
-                    </strong>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Signaux Supabase */}
           <div className="dia-panel">
             <div className="dia-panel-header">
               <span className="dia-panel-title">Signaux Supabase (signaux_marche)</span>
@@ -560,7 +577,6 @@ export default function DashboardIA() {
           </div>
         </aside>
 
-        {/* COLONNE CENTRALE */}
         <main className="dia-center">
           <div className="dia-panel dia-chart-panel">
             <div className="dia-panel-header">
@@ -569,18 +585,15 @@ export default function DashboardIA() {
                 {chartStats.lastPrice.toFixed(2)} ({chartStats.changePct}%)
               </span>
             </div>
-
             <div className="dia-chart-box">
               <svg viewBox={`0 0 ${chartW} ${chartH}`} preserveAspectRatio="none" className="dia-chart-svg">
                 {[0.2, 0.4, 0.6, 0.8].map((p) => (
                   <line key={p} x1="0" y1={chartH * p} x2={chartW} y2={chartH * p} stroke="rgba(94,231,255,0.08)" strokeWidth="1" />
                 ))}
-
                 <polygon
                   points={`0,${chartH - 20} 120,${chartH - 55} 260,${chartH - 95} 410,${chartH - 130} 560,${chartH - 115} ${chartW},${chartH - 145} ${chartW},${chartH} 0,${chartH}`}
                   fill="rgba(0, 160, 255, 0.10)"
                 />
-
                 <polyline
                   fill="none"
                   stroke="#5ee7ff"
@@ -593,7 +606,6 @@ export default function DashboardIA() {
                     })
                     .join(" ")}
                 />
-
                 {candles.map((c, i) => {
                   const stepX = (chartW - 24) / candles.length;
                   const x = 12 + i * stepX + stepX / 2;
@@ -645,12 +657,16 @@ export default function DashboardIA() {
                     <stop offset="100%" stopColor="#5ee7ff" stopOpacity="0.04" />
                   </linearGradient>
                 </defs>
-                <polygon points="0,95 45,70 95,82 145,48 195,68 245,30 295,58 345,38 395,74 445,45 495,64 545,28 595,60 645,42 695,72 760,50 760,110 0,110" fill="url(#cyanArea)" stroke="#5ee7ff" strokeWidth="2" />
+                <polygon
+                  points="0,95 45,70 95,82 145,48 195,68 245,30 295,58 345,38 395,74 445,45 495,64 545,28 595,60 645,42 695,72 760,50 760,110 0,110"
+                  fill="url(#cyanArea)"
+                  stroke="#5ee7ff"
+                  strokeWidth="2"
+                />
               </svg>
             </div>
           </div>
 
-          {/* Journal réel du cycle */}
           <div className="dia-panel">
             <div className="dia-panel-header">
               <span className="dia-panel-title">Journal réel — orchestrateTradingCycle</span>
@@ -677,13 +693,12 @@ export default function DashboardIA() {
                   </div>
                 ))
               ) : (
-                <div>Aucun cycle lancé. Clique sur “Lancer le cycle complet”.</div>
+                <div>Aucun cycle lancé. Clique sur « Lancer le cycle complet ».</div>
               )}
             </div>
           </div>
         </main>
 
-        {/* COLONNE DROITE : LES 9 AGENTS */}
         <aside className="dia-right">
           <div className="dia-panel dia-agents-panel">
             <div className="dia-panel-header">
@@ -693,58 +708,5 @@ export default function DashboardIA() {
 
             <div className="dia-agents-list">
               {AGENTS.map((agent) => {
-                const st = agentsState[agent.id] || {
-                  status: "idle",
-                  message: "En attente",
-                };
-                const isBusy = runningAgentId === agent.id || st.status === "running";
-                const dotColor =
-                  st.status === "ok"
-                    ? "#00e6a8"
-                    : st.status === "veto"
-                    ? "#ff5f9e"
-                    : st.status === "error"
-                    ? "#ff4d6d"
-                    : st.status === "running"
-                    ? "#f7b731"
-                    : "#6f9cc4";
-
-                return (
-                  <div key={agent.id} className={`dia-agent-card dia-agent-${st.status}`}>
-                    <div className="dia-agent-head">
-                      <span className="dia-agent-step">{agent.step}</span>
-                      <span className="dia-agent-name">{agent.name}</span>
-                      <span
-                        className="dia-dot"
-                        style={{
-                          background: dotColor,
-                          boxShadow: `0 0 8px ${dotColor}`,
-                        }}
-                      />
-                    </div>
-
-                    <div className="dia-agent-role">{agent.role}</div>
-
-                    <div className="dia-agent-foot">
-                      <span className="dia-agent-msg" title={st.message}>
-                        {st.message}
-                      </span>
-                      <button
-                        type="button"
-                        className="dia-btn-agent"
-                        disabled={runningGlobal || Boolean(runningAgentId)}
-                        onClick={() => handleRunAgent(agent.id)}
-                      >
-                        {isBusy ? "..." : "Lancer"}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </aside>
-      </div>
-    </div>
-  );
-}
+                const st = agentsState[agent.id] || { status: "idle", message: "En attente" };
+                const isBusy = runningAgentId === agent.id
