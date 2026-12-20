@@ -15,7 +15,6 @@ export const BTC_STRATEGY_CONFIG = {
   atrTpMult: 4.5, // R:R ~ 2.5
 };
 
-// --- Calculs utilitaires ---
 function ema(values, period) {
   if (!values || values.length < period) return null;
   const k = 2 / (period + 1);
@@ -28,7 +27,8 @@ function ema(values, period) {
 
 function rsi(values, period = 14) {
   if (!values || values.length <= period) return null;
-  let gain = 0, loss = 0;
+  let gain = 0;
+  let loss = 0;
   for (let i = 1; i <= period; i++) {
     const d = values[i] - values[i - 1];
     if (d >= 0) gain += d;
@@ -52,18 +52,25 @@ function atr(candles, period = 14) {
   if (!candles || candles.length <= period) return null;
   const trs = [];
   for (let i = 1; i < candles.length; i++) {
-    const c = candles[i], p = candles[i - 1];
-    trs.push(Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close)));
+    const c = candles[i];
+    const p = candles[i - 1];
+    trs.push(
+      Math.max(
+        c.high - c.low,
+        Math.abs(c.high - p.close),
+        Math.abs(c.low - p.close)
+      )
+    );
   }
   const slice = trs.slice(-period);
   return slice.reduce((a, b) => a + b, 0) / slice.length;
 }
 
-function adx(candles, period = 14) {
-  // ADX simplifié sur la base de la variation directionnelle des clôtures
+function adxSimplified(candles, period = 14) {
   if (!candles || candles.length < period * 2) return null;
   const prices = candles.map((c) => c.close);
-  let dmPlus = 0, dmMinus = 0;
+  let dmPlus = 0;
+  let dmMinus = 0;
   for (let i = prices.length - period; i < prices.length; i++) {
     const d = prices[i] - prices[i - 1];
     if (d > 0) dmPlus += d;
@@ -77,13 +84,22 @@ function adx(candles, period = 14) {
 /**
  * Analyse BTCUSD dédiée.
  * @param {Object} params { candles1h, candlesM15, candlesM5, price }
- * @returns {Object} { signal, reason, sl, tp, rr, indicators }
  */
-export function analyzeBtcSignal({ candles1h = [], candlesM15 = [], candlesM5 = [], price = null }) {
+export function analyzeBtcSignal({
+  candles1h = [],
+  candlesM15 = [],
+  candlesM5 = [],
+  price = null,
+}) {
   const cfg = BTC_STRATEGY_CONFIG;
   const c1h = candles1h.length ? candles1h : candlesM15;
+
   if (!c1h.length) {
-    return { signal: "NO_TRADE", reason: "Pas de bougies disponibles", indicators: {} };
+    return {
+      signal: "NO_TRADE",
+      reason: "Pas de bougies disponibles",
+      indicators: {},
+    };
   }
 
   const closes = c1h.map((c) => c.close);
@@ -92,16 +108,31 @@ export function analyzeBtcSignal({ candles1h = [], candlesM15 = [], candlesM5 = 
   const eSlow = ema(closes, cfg.emaSlow);
   const rsiVal = rsi(closes, cfg.rsiPeriod);
   const atrVal = atr(c1h, 14);
-  const adxVal = adx(c1h, cfg.adxMin);
+  const adxVal = adxSimplified(c1h, cfg.adxMin);
 
-  const indicators = { eFast, eMid, eSlow, rsi: rsiVal, atr: atrVal, adx: adxVal };
+  const indicators = {
+    eFast,
+    eMid,
+    eSlow,
+    rsi: rsiVal,
+    atr: atrVal,
+    adx: adxVal,
+  };
 
   if ([eFast, eMid, eSlow, rsiVal, atrVal, adxVal].some((v) => v == null)) {
-    return { signal: "NO_TRADE", reason: "Indicateurs incomplets (pas assez de bougies)", indicators };
+    return {
+      signal: "NO_TRADE",
+      reason: "Indicateurs incomplets (pas assez de bougies 1h)",
+      indicators,
+    };
   }
 
   if (adxVal < cfg.adxMin) {
-    return { signal: "NO_TRADE", reason: `ADX faible (${adxVal.toFixed(1)} < ${cfg.adxMin}) — marché sans tendance`, indicators };
+    return {
+      signal: "NO_TRADE",
+      reason: `ADX faible (${adxVal.toFixed(1)} < ${cfg.adxMin}) — marché sans tendance`,
+      indicators,
+    };
   }
 
   const lastPrice = price ?? closes[closes.length - 1];
@@ -113,7 +144,9 @@ export function analyzeBtcSignal({ candles1h = [], candlesM15 = [], candlesM5 = 
     const tp = lastPrice + atrVal * cfg.atrTpMult;
     return {
       signal: "BUY",
-      reason: `Tendance haussière confirmée (EMA20>50>200), RSI ${rsiVal.toFixed(1)}, ADX ${adxVal.toFixed(1)}`,
+      reason: `Tendance haussière (EMA20>50>200), RSI ${rsiVal.toFixed(
+        1
+      )}, ADX ${adxVal.toFixed(1)}`,
       sl,
       tp,
       rr: ((tp - lastPrice) / (lastPrice - sl)).toFixed(2),
@@ -126,7 +159,9 @@ export function analyzeBtcSignal({ candles1h = [], candlesM15 = [], candlesM5 = 
     const tp = lastPrice - atrVal * cfg.atrTpMult;
     return {
       signal: "SELL",
-      reason: `Tendance baissière confirmée (EMA20<50<200), RSI ${rsiVal.toFixed(1)}, ADX ${adxVal.toFixed(1)}`,
+      reason: `Tendance baissière (EMA20<50<200), RSI ${rsiVal.toFixed(
+        1
+      )}, ADX ${adxVal.toFixed(1)}`,
       sl,
       tp,
       rr: ((lastPrice - tp) / (sl - lastPrice)).toFixed(2),
@@ -136,7 +171,11 @@ export function analyzeBtcSignal({ candles1h = [], candlesM15 = [], candlesM5 = 
 
   return {
     signal: "NO_TRADE",
-    reason: `Pas de confluence (EMA ${eFast?.toFixed(0)}/${eMid?.toFixed(0)}/${eSlow?.toFixed(0)}, RSI ${rsiVal?.toFixed(1)}, ADX ${adxVal?.toFixed(1)})`,
+    reason: `Pas de confluence (EMA ${eFast.toFixed(0)}/${eMid.toFixed(
+      0
+    )}/${eSlow.toFixed(0)}, RSI ${rsiVal.toFixed(1)}, ADX ${adxVal.toFixed(
+      1
+    )})`,
     indicators,
   };
 }
