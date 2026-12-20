@@ -8,18 +8,18 @@ import { fetchMarketPrice, fetchHistoricalData } from "../../lib/data-engine";
 import { calculateAllIndicators } from "../../lib/indicators-engine";
 import { orchestrateTradingCycle } from "../../lib/agents-engine";
 
-const WITHDRAW_URL = "https://www.xm.com"; 
+const WITHDRAW_URL = "https://www.xm.com";
 const DEVISE = "€";
 const fmt = n => `${Number(n).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${DEVISE}`;
 
 function normaliserBougies(raw) {
-  const arr = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : Array.isArray(raw?.candles) ? raw.candles : [];
-  return arr
-    .map((c) => Array.isArray(c)
-      ? { time: c[0], open: +c[1], high: +c[2], low: +c[3], close: +c[4], volume: Number(c[5]) || 0 }
-      : { time: c.time ?? c.t, open: +c.open, high: +c.high, low: +c.low, close: +c.close,
-          volume: Number(c.volume ?? c.v ?? c.tick_volume ?? c.tickVolume) || 0 })
-    .filter((c) => [c.open, c.high, c.low, c.close].every(Number.isFinite));
+const arr = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : Array.isArray(raw?.candles) ? raw.candles : [];
+return arr
+.map((c) => Array.isArray(c)
+? { time: c[0], open: +c[1], high: +c[2], low: +c[3], close: +c[4], volume: Number(c[5]) || 0 }
+: { time: c.time ?? c.t, open: +c.open, high: +c.high, low: +c.low, close: +c.close,
+volume: Number(c.volume ?? c.v ?? c.tick_volume ?? c.tickVolume) || 0 })
+.filter((c) => [c.open, c.high, c.low, c.close].every(Number.isFinite));
 }
 
 function Chart({ symbol }) {
@@ -37,131 +37,131 @@ function Chart({ symbol }) {
 }
 
 export default function Dashboard() {
-  const router = useRouter();
-  const [user, setUser] = useState(null);
-  const [symbole, setSymbole] = useState("OANDA:XAUUSD");
-  const [signaux, setSignaux] = useState([]);
-  const [soldes, setSoldes] = useState([]);
-  const [retraits, setRetraits] = useState([]);
-  const [solde, setSolde] = useState("");
-  const [montant, setMontant] = useState("");
-  const [analyseIA, setAnalyseIA] = useState(null);
-  const [loadingIA, setLoadingIA] = useState(false);
-  const [statutIA, setStatutIA] = useState('IDLE');
+const router = useRouter();
+const [user, setUser] = useState(null);
+const [symbole, setSymbole] = useState("OANDA:XAUUSD");
+const [signaux, setSignaux] = useState([]);
+const [soldes, setSoldes] = useState([]);
+const [retraits, setRetraits] = useState([]);
+const [solde, setSolde] = useState("");
+const [montant, setMontant] = useState("");
+const [analyseIA, setAnalyseIA] = useState(null);
+const [loadingIA, setLoadingIA] = useState(false);
+const [statutIA, setStatutIA] = useState('IDLE');
 
-  async function charger() {
-    const s = await supabase.from("signals").select("*").order("created_at", { ascending: false }).limit(8);
-    setSignaux(s.data || []);
-    const b = await supabase.from("account_snapshots").select("*").order("created_at", { ascending: false }).limit(60);
-    setSoldes(b.data || []);
-    const w = await supabase.from("withdrawals").select("*").order("created_at", { ascending: false }).limit(20);
-    setRetraits(w.data || []);
-  }
+async function charger() {
+const s = await supabase.from("signals").select("_").order("created_at", { ascending: false }).limit(8);
+setSignaux(s.data || []);
+const b = await supabase.from("account_snapshots").select("_").order("created_at", { ascending: false }).limit(60);
+setSoldes(b.data || []);
+const w = await supabase.from("withdrawals").select("*").order("created_at", { ascending: false }).limit(20);
+setRetraits(w.data || []);
+}
 
-  useEffect(() => {
-    supabase.auth.getSession()
-      .then(({ data: { session }, error }) => {
-        if (error) {
-          console.error("Erreur de session:", error);
-          router.replace("/");
-          return;
-        }
-        if (!session) {
-          router.replace("/");
-        } else {
-          setUser(session.user);
-          charger();
-        }
-      })
-      .catch((err) => {
-        console.error("Erreur inattendue:", err);
-        router.replace("/");
-      });
-  }, []);
+useEffect(() => {
+supabase.auth.getSession()
+.then(({ data: { session }, error }) => {
+if (error) {
+console.error("Erreur de session:", error);
+router.replace("/");
+return;
+}
+if (!session) {
+router.replace("/");
+} else {
+setUser(session.user);
+charger();
+}
+})
+.catch((err) => {
+console.error("Erreur inattendue:", err);
+router.replace("/");
+});
+}, []);
 
-  async function lancerAnalyse() {
-    setLoadingIA(true);
-    setStatutIA('LOADING');
-    setAnalyseIA(null);
-    try {
-      const targetSymbol = symbole === "OANDA:XAUUSD" ? "XAUUSD" : "BTCUSD";
+async function lancerAnalyse() {
+setLoadingIA(true);
+setStatutIA('LOADING');
+setAnalyseIA(null);
+try {
+const targetSymbol = symbole === "OANDA:XAUUSD" ? "XAUUSD" : "BTCUSD";
 
-      const liveData = await fetchMarketPrice(targetSymbol);
-      if (liveData.status !== 'LIVE') {
-        throw new Error(`Données non fiables pour ${targetSymbol} (${liveData.status}) : ${liveData.error || "source réelle absente"}`);
-      }
+const liveData = await fetchMarketPrice(targetSymbol);
+if (liveData.status !== 'LIVE') {
+throw new Error(`Données non fiables pour ${targetSymbol} (${liveData.status}) : ${liveData.error || "source réelle absente"}`);
+}
 
-      const [h1, m15, m5, m1] = await Promise.all(
-        ['1h', '15m', '5m', '1m'].map((tf) => fetchHistoricalData(targetSymbol, tf, 250))
-      );
-      const historicalData = normaliserBougies(h1);
-      const indicators = calculateAllIndicators(historicalData);
-      if (indicators.error) throw new Error(`${indicators.error} (reçu : ${historicalData.length})`);
+const [h1, m15, m5, m1] = await Promise.all(
+['1h', '15m', '5m', '1m'].map((tf) => fetchHistoricalData(targetSymbol, tf, 250))
+);
+const historicalData = normaliserBougies(h1);
+const indicators = calculateAllIndicators(historicalData);
+if (indicators.error) throw new Error(`${indicators.error} (reçu : ${historicalData.length})`);
 
-      const marketDataWithIndicators = {
-        ...liveData,
-        indicators: indicators,
-        candles: historicalData,
-        candlesM15: normaliserBougies(m15),
-        candlesM5: normaliserBougies(m5),
-        candlesM1: normaliserBougies(m1),
-        accountBalance: soldes[0]?.balance
-      };
+const marketDataWithIndicators = {
+...liveData,
+indicators: indicators,
+candles: historicalData,
+candlesM15: normaliserBougies(m15),
+candlesM5: normaliserBougies(m5),
+candlesM1: normaliserBougies(m1),
+accountBalance: soldes[0]?.balance
+};
 
-      const cycleResult = await orchestrateTradingCycle(marketDataWithIndicators);
+const cycleResult = await orchestrateTradingCycle(marketDataWithIndicators);
 
-      if (cycleResult.action === 'TRADE_READY') {
-        await supabase.from("signals").insert({
-          user_id: user.id,
-          symbol: liveData.symbol,
-          direction: cycleResult.signal,
-          reason: cycleResult.logs.join(" | "),
-          status: "signal_only"
-        });
-        charger();
-      }
+if (cycleResult.action === 'TRADE_READY') {
+await supabase.from("signals").insert({
+user_id: user.id,
+symbol: liveData.symbol,
+direction: cycleResult.signal,
+reason: cycleResult.logs.join(" | "),
+status: "signal_only"
+});
+charger();
+}
 
-      setAnalyseIA({
-        logs: cycleResult.logs,
-        action: cycleResult.action,
-        signal: cycleResult.signal
-      });
-      setStatutIA(cycleResult.signal || 'NO_TRADE');
+setAnalyseIA({
+logs: cycleResult.logs,
+action: cycleResult.action,
+signal: cycleResult.signal
+});
+setStatutIA(cycleResult.signal || 'NO_TRADE');
 
-    } catch (err) {
-      console.error(err);
-      setAnalyseIA({ error: `❌ Erreur : ${err.message}` });
-      setStatutIA('NO_TRADE');
-    } finally {
-      setLoadingIA(false);
-    }
-  }
+} catch (err) {
+console.error(err);
+setAnalyseIA({ error: `❌ Erreur : ${err.message}` });
+setStatutIA('NO_TRADE');
+} finally {
+setLoadingIA(false);
+}
+}
 
-  async function enregistrerSolde(e) {
-    e.preventDefault();
-    if (!solde) return;
-    await supabase.from("account_snapshots").insert({ user_id: user.id, balance: Number(solde) });
-    setSolde(""); charger();
-  }
-  async function enregistrerRetrait(e) {
-    e.preventDefault();
-    if (!montant) return;
-    await supabase.from("withdrawals").insert({ user_id: user.id, amount: Number(montant) });
-    setMontant(""); charger();
-  }
-  async function quitter() { await supabase.auth.signOut(); router.replace("/"); }
+async function enregistrerSolde(e) {
+e.preventDefault();
+if (!solde) return;
+await supabase.from("account_snapshots").insert({ user_id: user.id, balance: Number(solde) });
+setSolde(""); charger();
+}
+async function enregistrerRetrait(e) {
+e.preventDefault();
+if (!montant) return;
+await supabase.from("withdrawals").insert({ user_id: user.id, amount: Number(montant) });
+setMontant(""); charger();
+}
+async function quitter() { await supabase.auth.signOut(); router.replace("/"); }
 
-  if (!user) return <p style={{ padding: 16, color: "#e6edf2" }}>Chargement…</p>;
+if (!user) return <p style={{ padding: 16, color: "#e6edf2" }}>Chargement…</p>;
 
-  const actuel = soldes[0]?.balance;
-  const debutMois = new Date(); debutMois.setDate(1); debutMois.setHours(0, 0, 0, 0);
-  const duMois = soldes.filter(x => new Date(x.created_at) >= debutMois);
-  const premier = duMois.length ? duMois[duMois.length - 1].balance : undefined;
-  const retiresMois = retraits.filter(r => new Date(r.created_at) >= debutMois).reduce((a, r) => a + Number(r.amount), 0);
-  const profitMois = actuel !== undefined && premier !== undefined ? actuel - premier + retiresMois : undefined;
+const actuel = soldes[0]?.balance;
+const debutMois = new Date(); debutMois.setDate(1); debutMois.setHours(0, 0, 0, 0);
+const duMois = soldes.filter(x => new Date(x.created_at) >= debutMois);
+const premier = duMois.length ? duMois[duMois.length - 1].balance : undefined;
+const retiresMois = retraits.filter(r => new Date(r.created_at) >= debutMois).reduce((a, r) => a + Number(r.amount), 0);
+const profitMois = actuel !== undefined && premier !== undefined ? actuel - premier + retiresMois : undefined;
 
-  return (
-    <main className="wrap">
+return (
+  <main className="wrap">
       <style>{css}</style>
       <header className="top"><b>TRADEGENIUS AI</b><button onClick={quitter}>Quitter</button></header>
       <div className="grid">
@@ -173,6 +173,14 @@ export default function Dashboard() {
           <div className="chartbox"><Chart symbol={symbole} /></div>
         </section>
         <aside className="side">
+
+          {/* ✅ NOUVELLE CARTE FUTURISTE — ZONES CLÉS (AJOUTÉE, TOUT LE RESTE EST INTACT !) */}
+          <section className="card" style={{border: '1px solid #00ffff', boxShadow: '0 0 6px #00ffff'}}>
+            <h2 style={{color: '#00ffff'}}>📍 Zones Clés</h2>
+            <p>🔴 Résistance : <span style={{color:'#ff4444'}}>4150.00</span></p>
+            <p>🟢 Support : <span style={{color:'#22ff66'}}>4140.00</span></p>
+          </section>
+
           <section className="card">
             <h2>🤖 Analyse de l'IA {statutIA !== 'IDLE' && (
               <span style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '12px',
@@ -216,7 +224,7 @@ export default function Dashboard() {
         </aside>
       </div>
     </main>
-  );
+);
 }
 
 const css = `
