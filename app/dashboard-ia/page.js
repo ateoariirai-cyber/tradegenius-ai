@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
+import { supabase } from "../supabase";
 import "./dashboard-ia.css";
 
 const SYMBOLS = ["XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "US30", "NAS100"];
@@ -90,6 +91,12 @@ function generateCandles(count = 42, base = 2350) {
 export default function DashboardIA() {
   const [symbol, setSymbol] = useState("XAUUSD");
   const [candles, setCandles] = useState(() => generateCandles(42, 2340));
+
+  // Agents configurés dans Supabase (table agents_trading)
+  const [dbAgents, setDbAgents] = useState([]);
+  const [dbLoading, setDbLoading] = useState(true);
+  const [dbError, setDbError] = useState("");
+
   const [agentsState, setAgentsState] = useState(() => {
     const init = {};
     AGENTS.forEach((a) => {
@@ -113,6 +120,35 @@ export default function DashboardIA() {
     veto: false,
   });
 
+  // 1) Chargement réel Supabase (lecture seule) : agents_trading
+  const chargerAgentsSupabase = useCallback(async () => {
+    setDbLoading(true);
+    setDbError("");
+    try {
+      const { data, error } = await supabase
+        .from("agents_trading")
+        .select("*")
+        .order("cree_le", { ascending: false });
+
+      if (error) {
+        console.error("Erreur Supabase agents_trading:", error.message);
+        setDbError(error.message);
+      } else {
+        setDbAgents(data || []);
+      }
+    } catch (e) {
+      console.error("Erreur réseau Supabase:", e);
+      setDbError(e?.message || "Erreur Supabase");
+    } finally {
+      setDbLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    chargerAgentsSupabase();
+  }, [chargerAgentsSupabase]);
+
+  // Rafraîchit légèrement les bougies pour garder un rendu vivant
   useEffect(() => {
     const timer = setInterval(() => {
       setCandles((prev) => {
@@ -130,8 +166,11 @@ export default function DashboardIA() {
     return () => clearInterval(timer);
   }, []);
 
+  // Statistiques dérivées + indicateurs pour marketData
   const chartStats = useMemo(() => {
-    if (!candles.length) return { min: 0, max: 1, lastPrice: 0, changePct: 0, rsi14: 50, trend: "RANGE" };
+    if (!candles.length) {
+      return { min: 0, max: 1, lastPrice: 0, changePct: 0, rsi14: 50, trend: "RANGE" };
+    }
     const highs = candles.map((c) => c.high);
     const lows = candles.map((c) => c.low);
     const max = Math.max(...highs);
@@ -140,7 +179,7 @@ export default function DashboardIA() {
     const lastPrice = candles[candles.length - 1].close;
     const changePct = (((lastPrice - first) / first) * 100).toFixed(2);
 
-    // RSI simplifié pour alimenter marketData.indicators.rsi14
+    // RSI simplifié
     const gains = [];
     const losses = [];
     for (let i = 1; i < candles.length; i++) {
@@ -153,7 +192,12 @@ export default function DashboardIA() {
     const rs = avgGain / Math.max(avgLoss, 0.0001);
     const rsi14 = Math.round(100 - 100 / (1 + rs));
 
-    const trend = Number(changePct) > 0.15 ? "BULLISH" : Number(changePct) < -0.15 ? "BEARISH" : "RANGE";
+    const trend =
+      Number(changePct) > 0.15
+        ? "BULLISH"
+        : Number(changePct) < -0.15
+        ? "BEARISH"
+        : "RANGE";
 
     return { min, max, lastPrice, changePct, rsi14, trend };
   }, [candles]);
@@ -169,7 +213,7 @@ export default function DashboardIA() {
     }));
   }, []);
 
-  // Appel exact attendu par app/api/analyze/route.js : { agentId, marketData }
+  // 2) Appel réel vers /api/analyze avec { agentId, marketData }
   const callAnalyzeAPI = useCallback(
     async (agent) => {
       const marketData = {
@@ -213,7 +257,11 @@ export default function DashboardIA() {
         (lower.includes("veto") || lower.includes("bloqué") || lower.includes("bloque"));
 
       updateAgentState(agent.id, {
-        status: veto ? "veto" : text.includes("❌") || lower.includes("erreur") ? "error" : "ok",
+        status: veto
+          ? "veto"
+          : text.includes("❌") || lower.includes("erreur")
+          ? "error"
+          : "ok",
         veto,
         message: text,
         score: data?.score ?? data?.confidence ?? null,
@@ -258,11 +306,13 @@ export default function DashboardIA() {
     setRunningGlobal(true);
 
     AGENTS.forEach((a) => {
-      updateAgentState(a.id, { status: "running", message: "Analyse globale en cours..." });
+      updateAgentState(a.id, {
+        status: "running",
+        message: "Analyse globale en cours...",
+      });
     });
 
     try {
-      // route.js traite un agentId à la fois : on lance les 9 en parallèle
       const results = await Promise.all(
         AGENTS.map(async (agent) => {
           try {
@@ -285,6 +335,9 @@ export default function DashboardIA() {
         confidence: "9/9",
         veto: anyVeto,
       });
+
+      // Rafraîchit aussi les agents Supabase
+      chargerAgentsSupabase();
     } finally {
       setRunningGlobal(false);
     }
@@ -293,10 +346,12 @@ export default function DashboardIA() {
   const chartW = 760;
   const chartH = 220;
   const priceSpan = Math.max(1, chartStats.max - chartStats.min);
-  const yOf = (price) => chartH - ((price - chartStats.min) / priceSpan) * (chartH - 30) - 15;
+  const yOf = (price) =>
+    chartH - ((price - chartStats.min) / priceSpan) * (chartH - 30) - 15;
 
   return (
     <div className="dia-root">
+      {/* BARRE SUPÉRIEURE */}
       <header className="dia-topbar">
         <div className="dia-brand">
           <span className="dia-live-dot" />
@@ -328,6 +383,7 @@ export default function DashboardIA() {
         </div>
       </header>
 
+      {/* BANDEAU MÉTRIQUES */}
       <section className="dia-metrics">
         <div className="dia-metric-box">
           <span className="dia-metric-label">Symbole</span>
@@ -364,7 +420,9 @@ export default function DashboardIA() {
         </div>
       </section>
 
+      {/* GRILLE PRINCIPALE */}
       <div className="dia-grid">
+        {/* COLONNE GAUCHE */}
         <aside className="dia-left">
           <div className="dia-panel dia-radar-panel">
             <div className="dia-panel-title">Radar IA / Supervision</div>
@@ -440,12 +498,45 @@ export default function DashboardIA() {
               </div>
             </div>
           </div>
+
+          {/* Agents enregistrés dans Supabase */}
+          <div className="dia-panel">
+            <div className="dia-panel-header">
+              <span className="dia-panel-title">Agents Supabase (agents_trading)</span>
+              <span className="dia-count-badge">{dbAgents.length}</span>
+            </div>
+            {dbLoading ? (
+              <div className="dia-agent-msg">Chargement Supabase...</div>
+            ) : dbError ? (
+              <div className="dia-agent-msg" style={{ color: "#ff4d6d" }}>
+                Erreur Supabase : {dbError}
+              </div>
+            ) : dbAgents.length === 0 ? (
+              <div className="dia-agent-msg">Aucun agent dans Supabase.</div>
+            ) : (
+              <div className="dia-risk-list">
+                {dbAgents.slice(0, 6).map((ag) => (
+                  <div key={ag.id} className="dia-risk-item">
+                    <span title={`${ag.type_agent} | ${ag.time_frame}`}>
+                      {ag.nom_agent}
+                    </span>
+                    <strong style={{ color: "#5ee7ff" }}>
+                      {ag.paire_marche} · {ag.time_frame}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </aside>
 
+        {/* COLONNE CENTRALE */}
         <main className="dia-center">
           <div className="dia-panel dia-chart-panel">
             <div className="dia-panel-header">
-              <span className="dia-panel-title">{symbol} — Graphique M5 & Niveaux IA</span>
+              <span className="dia-panel-title">
+                {symbol} — Graphique M5 & Niveaux IA
+              </span>
               <span className="dia-price-tag">
                 {chartStats.lastPrice.toFixed(2)} ({chartStats.changePct}%)
               </span>
@@ -561,6 +652,7 @@ export default function DashboardIA() {
           </div>
         </main>
 
+        {/* COLONNE DROITE : LES 9 AGENTS */}
         <aside className="dia-right">
           <div className="dia-panel dia-agents-panel">
             <div className="dia-panel-header">
