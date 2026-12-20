@@ -1,0 +1,324 @@
+/* app/dashboard-ia/dashboard-ia.css — Styles isolés (.dia-) */
+.dia-root {
+  min-height: 100vh;
+  background: radial-gradient(circle at 20% 10%, #0b2149 0%, #050b18 55%, #02050d 100%);
+  color: #dceeff;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  padding: 16px;
+  box-sizing: border-box;
+  overflow-x: hidden;
+}
+
+.dia-root * {
+  box-sizing: border-box;
+}
+
+.dia-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  background: rgba(3, 12, 28, 0.85);
+  border: 1px solid rgba(94, 231, 255, 0.25);
+  border-radius: 12px;
+  box-shadow: 0 0 24px rgba(0, 180, 255, 0.12);
+}
+
+.dia-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dia-title {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #5ee7ff;
+  margin: 0;
+}
+
+.dia-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 255, 170, 0.12);
+  border: 1px solid rgba(0, 255, 170, 0.45);
+  color: #5affc8;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+
+.dia-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #5affc8;
+  box-shadow: 0 0 8px #5affc8;
+}
+
+.dia-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dia-btn-global {
+  background: linear-gradient(135deg, #00c6ff, #0072ff);
+  color: #fff;
+  border: none;
+  padding: 10px 18px;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+  box-shadow: 0 0 18px rgba(0, 198, 255, 0.5);
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.dia-btn-global:hover {
+  transform: translateY(-1px);
+}
+
+.dia-btn-global:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Grille principale */
+.dia-grid-main {
+  display: grid;
+  grid-template-columns: 280px 1fr 310px;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 1200px) {
+  .dia-grid-main {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Panneaux */
+.dia-panel {
+  background: rgba(3, 12, 28, 0.8);
+  border: 1px solid rgba(94, 231, 255, 0.22);
+  border-radius: 12px;
+  padding: 14px;
+  box-shadow: inset 0 0 30px rgba(0, 120, 255, 0.08), 0 0 18px rgba(0, 180, 255, 0.08);
+}
+
+.dia-panel-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #6f9cc4;
+  margin: 0 0 12px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* Colonne gauche : Radar & métriques */
+.dia-left-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dia-radar-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 0;
+}
+
+.dia-radar-svg {
+  width: 160px;
+  height: 160px;
+  filter: drop-shadow(0 0 14px rgba(0, 198, 255, 0.5));
+}
+
+.dia-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.dia-metric-box {
+  background: rgba(3, 12, 28, 0.8);
+  border: 1px solid rgba(94, 231, 255, 0.2);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.dia-metric-label {
+  font-size: 10px;
+  color: #6f9cc4;
+  text-transform: uppercase;
+}
+
+.dia-metric-val {
+  font-size: 14px;
+  font-weight: 700;
+  color: #5ee7ff;
+}
+
+/* Graphiques centraux */
+.dia-center-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.dia-chart-box {
+  width: 100%;
+  background: rgba(2, 8, 20, 0.85);
+  border: 1px solid rgba(94, 231, 255, 0.18);
+  border-radius: 10px;
+  padding: 8px;
+  position: relative;
+  overflow: hidden;
+}
+
+.dia-chart-svg {
+  width: 100%;
+  height: 240px;
+  display: block;
+}
+
+.dia-chart-svg-small {
+  width: 100%;
+  height: 110px;
+  display: block;
+}
+
+.dia-chart-legend {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #6f9cc4;
+  margin-top: 4px;
+  padding: 0 4px;
+}
+
+/* Colonne droite : les 9 agents */
+.dia-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 680px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.dia-agent-card {
+  background: rgba(4, 16, 36, 0.9);
+  border: 1px solid rgba(94, 231, 255, 0.22);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.2s;
+}
+
+.dia-agent-card:hover {
+  border-color: rgba(94, 231, 255, 0.6);
+}
+
+.dia-agent-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.dia-agent-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e6f4ff;
+}
+
+.dia-agent-role {
+  font-size: 10px;
+  color: #6f9cc4;
+}
+
+.dia-agent-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  text-transform: uppercase;
+}
+
+.dia-status-ok {
+  background: rgba(0, 255, 170, 0.12);
+  color: #5affc8;
+  border: 1px solid rgba(0, 255, 170, 0.4);
+}
+
+.dia-status-block {
+  background: rgba(255, 70, 70, 0.14);
+  color: #ff6b6b;
+  border: 1px solid rgba(255, 70, 70, 0.45);
+}
+
+.dia-status-wait {
+  background: rgba(255, 190, 0, 0.12);
+  color: #ffd166;
+  border: 1px solid rgba(255, 190, 0, 0.4);
+}
+
+.dia-agent-msg {
+  font-size: 11px;
+  color: #9fc2e0;
+  line-height: 1.35;
+}
+
+.dia-btn-agent {
+  align-self: flex-start;
+  background: rgba(0, 198, 255, 0.14);
+  border: 1px solid rgba(94, 231, 255, 0.45);
+  color: #5ee7ff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.dia-btn-agent:hover {
+  background: rgba(0, 198, 255, 0.3);
+}
+
+.dia-btn-agent:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Bas : grille des 9 agents en détail */
+.dia-agents-section {
+  margin-top: 10px;
+}
+
+.dia-agents-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
