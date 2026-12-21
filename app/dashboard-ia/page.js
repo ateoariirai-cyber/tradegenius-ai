@@ -40,7 +40,6 @@ function generatePreviewCandles(count = 42, base = 2350) {
 }
 
 export default function DashboardIA() {
-  // XAUUSD par défaut (stratégie 9 agents)
   const [symbol, setSymbol] = useState("XAUUSD");
   const [candles, setCandles] = useState(() => generatePreviewCandles(42, 2350));
   const [dataSource, setDataSource] = useState("APERÇU — lance le cycle pour charger LIVE");
@@ -48,6 +47,12 @@ export default function DashboardIA() {
 
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [lastAutoRun, setLastAutoRun] = useState(null);
+
+  // Capital XM (lu depuis account_snapshots)
+  const [xmBalance, setXmBalance] = useState(null);
+  const [capitalInput, setCapitalInput] = useState("");
+  const [savingCapital, setSavingCapital] = useState(false);
+  const [capitalMessage, setCapitalMessage] = useState("");
 
   const [agentsState, setAgentsState] = useState(() => {
     const init = {};
@@ -91,28 +96,50 @@ export default function DashboardIA() {
     busyRef.current = runningGlobal || Boolean(runningAgentId);
   }, [runningGlobal, runningAgentId]);
 
+  // Lire le dernier capital XM dans account_snapshots
+  const chargerCapitalSupabase = useCallback(async () => {
+    try {
+      const { data, error } = await supabase
+        .from("account_snapshots")
+        .select("balance, created_at")
+        .order("created_at", { ascending: false })
+        .limit(1);
+
+      if (!error && data && data.length > 0) {
+        setXmBalance(Number(data[0].balance));
+      }
+    } catch (_) {}
+  }, []);
+
   const chargerAgentsSupabase = useCallback(async () => {
-    const { data } = await supabase.from("agents_trading").select("*").order("cree_le", { ascending: false });
+    const { data } = await supabase
+      .from("agents_trading")
+      .select("*")
+      .order("cree_le", { ascending: false });
     setDbAgents(data || []);
   }, []);
 
+  // CORRECTION : plus de jointure agents_ia(nom_agent) inexistante
   const chargerSignauxSupabase = useCallback(async () => {
     const { data, error } = await supabase
       .from("signaux_marche")
-      .select("*, agents_ia(nom_agent)")
+      .select("*")
       .order("cree_le", { ascending: false })
       .limit(8);
-    if (error) setSignauxError(error.message);
-    else {
+
+    if (error) {
+      setSignauxError(error.message);
+    } else {
       setSignauxError("");
       setSignaux(data || []);
     }
   }, []);
 
   useEffect(() => {
+    chargerCapitalSupabase();
     chargerAgentsSupabase();
     chargerSignauxSupabase();
-  }, [chargerAgentsSupabase, chargerSignauxSupabase]);
+  }, [chargerCapitalSupabase, chargerAgentsSupabase, chargerSignauxSupabase]);
 
   useEffect(() => {
     const channel = supabase
@@ -120,11 +147,15 @@ export default function DashboardIA() {
       .on("postgres_changes", { event: "*", schema: "public", table: "signaux_marche" }, () => {
         chargerSignauxSupabase();
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "account_snapshots" }, () => {
+        chargerCapitalSupabase();
+      })
       .subscribe();
+
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [chargerSignauxSupabase]);
+  }, [chargerSignauxSupabase, chargerCapitalSupabase]);
 
   // Reset visuel quand on change de symbole
   useEffect(() => {
@@ -211,8 +242,34 @@ export default function DashboardIA() {
     return { min, max, lastPrice, changePct };
   }, [candles, livePrice]);
 
+  // Enregistrer le capital dans account_snapshots
+  const handleSaveCapital = async () => {
+    const amount = Number(capitalInput);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setCapitalMessage("❌ Montant invalide.");
+      return;
+    }
+    setSavingCapital(true);
+    setCapitalMessage("");
+
+    try {
+      const { error } = await supabase.from("account_snapshots").insert([
+        { balance: amount },
+      ]);
+      if (error) throw error;
+
+      setXmBalance(amount);
+      setCapitalMessage(`✅ Capital de ${amount} enregistré dans Supabase.`);
+      setCapitalInput("");
+    } catch (err) {
+      setCapitalMessage(`❌ Erreur : ${err.message}`);
+    } finally {
+      setSavingCapital(false);
+    }
+  };
+
   // =========================================================
-  // STRATÉGIE 1 : XAUUSD -> 9 AGENTS UNIQUEMENT (orchestrateTradingCycle)
+  // STRATÉGIE 1 : XAUUSD -> 9 AGENTS UNIQUEMENT
   // =========================================================
   const runXauAgentsStrategy = useCallback(
     async (focusAgentId = null, isAuto = false) => {
@@ -229,7 +286,6 @@ export default function DashboardIA() {
       });
 
       try {
-        // Données temps réel XAUUSD
         const priceData = await fetchXauPrice();
         const [candles1h, candlesM15, candlesM5, candlesM1] = await Promise.all([
           fetchXauHistorical("1h", 200),
@@ -262,23 +318,27 @@ export default function DashboardIA() {
           candlesM5,
           candlesM1,
           indicators: indicators.error ? {} : indicators,
-          accountBalance: 10000,
+          accountBalance: xmBalance ?? 10000,
           spread: 0.2,
         };
 
-        // Exécution des 9 agents existants
         const result = await orchestrateTradingCycle(marketData);
         const logs = result?.logs || [];
 
-        const getLines = (patterns) => logs.filter((line) => patterns.some((p) => line.includes(p)));
+        const getLines = (patterns) =>
+          logs.filter((line) => patterns.some((p) => line.includes(p)));
 
         setAgentsState((prev) => {
           const next = { ...prev };
           AGENTS.forEach((agent) => {
             const lines = getLines(agent.patterns);
-            let msg = lines.length > 0 ? lines.join("  |  ") : "Non exécuté (cycle interrompu avant cet agent).";
+            let msg =
+              lines.length > 0
+                ? lines.join("  |  ")
+                : "Non exécuté (cycle interrompu avant cet agent).";
             let status = lines.length > 0 ? "ok" : "idle";
             const lower = msg.toLowerCase();
+
             if (
               lower.includes("⛔") ||
               lower.includes("bloqué") ||
@@ -293,7 +353,9 @@ export default function DashboardIA() {
               msg += `  |  TP: ${JSON.stringify(result.tp)}`;
             }
             if (agent.id === "sniper_entry") {
-              msg += `  |  Action finale: ${result?.action || "?"}${result?.signal ? ` (${result.signal})` : ""}`;
+              msg += `  |  Action finale: ${result?.action || "?"}${
+                result?.signal ? ` (${result.signal})` : ""
+              }`;
             }
             next[agent.id] = { status, message: msg, updatedAt: new Date().toISOString() };
           });
@@ -341,11 +403,11 @@ export default function DashboardIA() {
         setRunningAgentId(null);
       }
     },
-    [livePrice, chartStats, chargerSignauxSupabase, chargerAgentsSupabase]
+    [xmBalance, livePrice, chartStats, chargerSignauxSupabase, chargerAgentsSupabase]
   );
 
   // =========================================================
-  // STRATÉGIE 2 : BTCUSD -> BTC STRATEGY UNIQUEMENT (analyzeBtcSignal)
+  // STRATÉGIE 2 : BTCUSD -> BTC STRATEGY UNIQUEMENT
   // =========================================================
   const runBtcOnlyStrategy = useCallback(
     async (isAuto = false) => {
@@ -374,7 +436,6 @@ export default function DashboardIA() {
         }
         setDataSource(`${priceData.source || "Binance"} — ${priceData.status}`);
 
-        // Exécution de la stratégie BTC uniquement
         const btcInfo = analyzeBtcSignal({
           candles1h,
           candlesM15,
@@ -383,7 +444,6 @@ export default function DashboardIA() {
         });
         setBtcStrategyInfo(btcInfo);
 
-        // Les 9 agents restent inactifs sur BTCUSD
         setAgentsState((prev) => {
           const next = { ...prev };
           AGENTS.forEach((a) => {
@@ -399,7 +459,9 @@ export default function DashboardIA() {
         setLastDecision({
           action: `BTC ${btcInfo.signal}`,
           risk: "<= 1.00%",
-          confidence: `RSI ${btcInfo.indicators?.rsi?.toFixed?.(1) ?? "--"} / ADX ${btcInfo.indicators?.adx?.toFixed?.(1) ?? "--"}`,
+          confidence: `RSI ${btcInfo.indicators?.rsi?.toFixed?.(1) ?? "--"} / ADX ${
+            btcInfo.indicators?.adx?.toFixed?.(1) ?? "--"
+          }`,
           veto: btcInfo.signal === "NO_TRADE",
         });
 
@@ -597,6 +659,7 @@ export default function DashboardIA() {
       <div style={{ margin: "6px 0 10px", fontSize: 11, color: "#5ee7ff" }}>
         Source données : <strong>{dataSource}</strong>
         {livePrice && <> — Prix LIVE : <strong>{livePrice.toFixed(2)}</strong></>}
+        {xmBalance != null && <> — Capital XM : <strong>{xmBalance.toFixed(2)} USD</strong></>}
         {lastAutoRun && <> — Dernier auto-refresh : {lastAutoRun.toLocaleTimeString()}</>}
       </div>
 
@@ -613,15 +676,58 @@ export default function DashboardIA() {
         }}
       >
         {symbol === "XAUUSD" && (
-          <>🟡 <strong>XAUUSD</strong> : exécute <strong>uniquement la stratégie existante (9 agents)</strong>. La stratégie BTC n'est pas appelée.</>
+          <>
+            🟡 <strong>XAUUSD</strong> : exécute <strong>uniquement la stratégie existante (9 agents)</strong>. La stratégie BTC n'est pas appelée.
+          </>
         )}
         {symbol === "BTCUSD" && (
-          <>🟠 <strong>BTCUSD</strong> : exécute <strong>uniquement la stratégie BTC dédiée</strong> (EMA 20/50/200, RSI 14, ADX 20, ATR). Les 9 agents ne sont pas appelés.</>
+          <>
+            🟠 <strong>BTCUSD</strong> : exécute <strong>uniquement la stratégie BTC dédiée</strong> (EMA 20/50/200, RSI 14, ADX 20, ATR). Les 9 agents ne sont pas appelés.
+          </>
         )}
         {symbol !== "XAUUSD" && symbol !== "BTCUSD" && (
-          <>⚪ <strong>{symbol}</strong> : aucune stratégie assignée. Choisissez <strong>XAUUSD</strong> ou <strong>BTCUSD</strong>.</>
+          <>
+            ⚪ <strong>{symbol}</strong> : aucune stratégie assignée. Choisissez <strong>XAUUSD</strong> ou <strong>BTCUSD</strong>.
+          </>
         )}
       </div>
+
+      {/* SECTION CAPITAL XM */}
+      <section className="dia-panel" style={{ marginBottom: 12, borderColor: "rgba(0,230,168,0.45)" }}>
+        <div className="dia-panel-header">
+          <span className="dia-panel-title">💰 Capital XM / Solde du jour (Risk Guardian)</span>
+          <span className="dia-price-tag">
+            {xmBalance != null ? `${xmBalance.toFixed(2)} USD` : "Non enregistré"}
+          </span>
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <input
+            type="number"
+            placeholder="Capital (ex: 1000)"
+            value={capitalInput}
+            onChange={(e) => setCapitalInput(e.target.value)}
+            style={{
+              padding: 6,
+              borderRadius: 6,
+              border: "1px solid rgba(94,231,255,0.3)",
+              background: "rgba(0,12,30,0.7)",
+              color: "#dceeff",
+              width: 180,
+            }}
+          />
+          <button
+            type="button"
+            className="dia-btn-primary"
+            disabled={savingCapital}
+            onClick={handleSaveCapital}
+          >
+            {savingCapital ? "⏳..." : "💾 Enregistrer le capital"}
+          </button>
+          {capitalMessage && (
+            <span style={{ fontSize: 12, color: "#9fc3e0" }}>{capitalMessage}</span>
+          )}
+        </div>
+      </section>
 
       {/* STRATÉGIE BTCUSD UNIQUEMENT */}
       {symbol === "BTCUSD" && btcStrategyInfo && (
@@ -646,10 +752,18 @@ export default function DashboardIA() {
           </div>
           <div style={{ fontSize: 12, color: "#9fc3e0" }}>
             {btcStrategyInfo.reason}
-            {btcStrategyInfo.indicators?.rsi != null && <> — RSI : <strong>{btcStrategyInfo.indicators.rsi.toFixed(1)}</strong></>}
-            {btcStrategyInfo.indicators?.adx != null && <> — ADX : <strong>{btcStrategyInfo.indicators.adx.toFixed(1)}</strong></>}
-            {btcStrategyInfo.sl != null && <> — SL : <strong>{Number(btcStrategyInfo.sl).toFixed(2)}</strong></>}
-            {btcStrategyInfo.tp != null && <> — TP : <strong>{Number(btcStrategyInfo.tp).toFixed(2)}</strong></>}
+            {btcStrategyInfo.indicators?.rsi != null && (
+              <> — RSI : <strong>{btcStrategyInfo.indicators.rsi.toFixed(1)}</strong></>
+            )}
+            {btcStrategyInfo.indicators?.adx != null && (
+              <> — ADX : <strong>{btcStrategyInfo.indicators.adx.toFixed(1)}</strong></>
+            )}
+            {btcStrategyInfo.sl != null && (
+              <> — SL : <strong>{Number(btcStrategyInfo.sl).toFixed(2)}</strong></>
+            )}
+            {btcStrategyInfo.tp != null && (
+              <> — TP : <strong>{Number(btcStrategyInfo.tp).toFixed(2)}</strong></>
+            )}
           </div>
         </section>
       )}
@@ -669,7 +783,14 @@ export default function DashboardIA() {
               type="number"
               value={manualPrice}
               onChange={(e) => setManualPrice(e.target.value)}
-              style={{ padding: 6, borderRadius: 6, border: "1px solid rgba(94,231,255,0.3)", background: "rgba(0,12,30,0.7)", color: "#dceeff", width: 140 }}
+              style={{
+                padding: 6,
+                borderRadius: 6,
+                border: "1px solid rgba(94,231,255,0.3)",
+                background: "rgba(0,12,30,0.7)",
+                color: "#dceeff",
+                width: 140,
+              }}
             />
           </div>
 
@@ -679,7 +800,14 @@ export default function DashboardIA() {
               type="number"
               value={manualSL}
               onChange={(e) => setManualSL(e.target.value)}
-              style={{ padding: 6, borderRadius: 6, border: "1px solid rgba(94,231,255,0.3)", background: "rgba(0,12,30,0.7)", color: "#dceeff", width: 140 }}
+              style={{
+                padding: 6,
+                borderRadius: 6,
+                border: "1px solid rgba(94,231,255,0.3)",
+                background: "rgba(0,12,30,0.7)",
+                color: "#dceeff",
+                width: 140,
+              }}
             />
           </div>
 
@@ -689,13 +817,24 @@ export default function DashboardIA() {
               type="number"
               value={manualTP}
               onChange={(e) => setManualTP(e.target.value)}
-              style={{ padding: 6, borderRadius: 6, border: "1px solid rgba(94,231,255,0.3)", background: "rgba(0,12,30,0.7)", color: "#dceeff", width: 140 }}
+              style={{
+                padding: 6,
+                borderRadius: 6,
+                border: "1px solid rgba(94,231,255,0.3)",
+                background: "rgba(0,12,30,0.7)",
+                color: "#dceeff",
+                width: 140,
+              }}
             />
           </div>
         </div>
 
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, marginBottom: 8 }}>
-          <input type="checkbox" checked={manualConfirm} onChange={(e) => setManualConfirm(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={manualConfirm}
+            onChange={(e) => setManualConfirm(e.target.checked)}
+          />
           Je confirme vouloir envoyer cet ordre manuel sur {symbol}.
         </label>
 
@@ -720,7 +859,9 @@ export default function DashboardIA() {
           </button>
         </div>
 
-        {manualMessage && <div style={{ marginTop: 8, fontSize: 12, color: "#9fc3e0" }}>{manualMessage}</div>}
+        {manualMessage && (
+          <div style={{ marginTop: 8, fontSize: 12, color: "#9fc3e0" }}>{manualMessage}</div>
+        )}
       </section>
 
       {/* CONFIRMATION IA */}
@@ -733,12 +874,25 @@ export default function DashboardIA() {
           </div>
           <div style={{ fontSize: 13, color: "#dceeff", marginBottom: 8 }}>
             Signal <strong>{pendingTrade.signal}</strong> sur <strong>{pendingTrade.symbol}</strong> à{" "}
-            <strong>{typeof pendingTrade.price === "number" ? pendingTrade.price.toFixed(2) : pendingTrade.price}</strong>.
-            {pendingTrade.sl != null && <> SL : <strong>{Number(pendingTrade.sl).toFixed(2)}</strong>.</>}
-            {pendingTrade.tp != null && <> TP : <strong>{Number(pendingTrade.tp).toFixed(2)}</strong>.</>}
+            <strong>
+              {typeof pendingTrade.price === "number"
+                ? pendingTrade.price.toFixed(2)
+                : pendingTrade.price}
+            </strong>
+            .
+            {pendingTrade.sl != null && (
+              <> SL : <strong>{Number(pendingTrade.sl).toFixed(2)}</strong>.</>
+            )}
+            {pendingTrade.tp != null && (
+              <> TP : <strong>{Number(pendingTrade.tp).toFixed(2)}</strong>.</>
+            )}
           </div>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, marginBottom: 8 }}>
-            <input type="checkbox" checked={tradeConfirmed} onChange={(e) => setTradeConfirmed(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={tradeConfirmed}
+              onChange={(e) => setTradeConfirmed(e.target.checked)}
+            />
             Je confirme vouloir exécuter ce trade manuellement.
           </label>
           <div style={{ display: "flex", gap: 10 }}>
@@ -750,11 +904,18 @@ export default function DashboardIA() {
             >
               {executingTrade ? "⏳ Transmission..." : "✅ Confirmer et exécuter"}
             </button>
-            <button type="button" className="dia-btn-agent" onClick={handleCancelTrade} disabled={executingTrade}>
+            <button
+              type="button"
+              className="dia-btn-agent"
+              onClick={handleCancelTrade}
+              disabled={executingTrade}
+            >
               ❌ Annuler
             </button>
           </div>
-          {executionMessage && <div style={{ marginTop: 8, fontSize: 12, color: "#9fc3e0" }}>{executionMessage}</div>}
+          {executionMessage && (
+            <div style={{ marginTop: 8, fontSize: 12, color: "#9fc3e0" }}>{executionMessage}</div>
+          )}
         </section>
       )}
 
@@ -769,17 +930,26 @@ export default function DashboardIA() {
         </div>
         <div className="dia-metric-box">
           <span className="dia-metric-label">Variation</span>
-          <span className="dia-metric-val" style={{ color: Number(chartStats.changePct) >= 0 ? "#00e6a8" : "#ff4d6d" }}>
-            {Number(chartStats.changePct) >= 0 ? "+" : ""}{chartStats.changePct}%
+          <span
+            className="dia-metric-val"
+            style={{ color: Number(chartStats.changePct) >= 0 ? "#00e6a8" : "#ff4d6d" }}
+          >
+            {Number(chartStats.changePct) >= 0 ? "+" : ""}
+            {chartStats.changePct}%
           </span>
         </div>
         <div className="dia-metric-box">
-          <span className="dia-metric-label">Risque Max</span>
-          <span className="dia-metric-val">{lastDecision.risk}</span>
+          <span className="dia-metric-label">Capital XM</span>
+          <span className="dia-metric-val">
+            {xmBalance != null ? xmBalance.toFixed(2) : "--"}
+          </span>
         </div>
         <div className="dia-metric-box">
           <span className="dia-metric-label">Décision</span>
-          <span className="dia-metric-val" style={{ color: lastDecision.veto ? "#ff4d6d" : "#5ee7ff" }}>
+          <span
+            className="dia-metric-val"
+            style={{ color: lastDecision.veto ? "#ff4d6d" : "#5ee7ff" }}
+          >
             {lastDecision.action}
           </span>
         </div>
@@ -847,7 +1017,12 @@ export default function DashboardIA() {
               </div>
               <div className="dia-risk-item">
                 <span>Risk Guardian</span>
-                <strong style={{ color: agentsState.risk_guardian?.status === "veto" ? "#ff4d6d" : "#5ee7ff" }}>
+                <strong
+                  style={{
+                    color:
+                      agentsState.risk_guardian?.status === "veto" ? "#ff4d6d" : "#5ee7ff",
+                  }}
+                >
                   {symbol === "XAUUSD"
                     ? agentsState.risk_guardian?.status === "veto"
                       ? "VETO ACTIF"
@@ -857,7 +1032,9 @@ export default function DashboardIA() {
               </div>
               <div className="dia-risk-item">
                 <span>Data Engine</span>
-                <strong style={{ color: "#5ee7ff" }}>{symbol === "XAUUSD" ? "LIVE" : "BTC BINANCE"}</strong>
+                <strong style={{ color: "#5ee7ff" }}>
+                  {symbol === "XAUUSD" ? "LIVE" : "BTC BINANCE"}
+                </strong>
               </div>
               <div className="dia-risk-item">
                 <span>Trailing Stop</span>
@@ -872,7 +1049,9 @@ export default function DashboardIA() {
               <span className="dia-count-badge">{signaux.length}</span>
             </div>
             {signauxError ? (
-              <div className="dia-agent-msg" style={{ color: "#ff4d6d" }}>Erreur : {signauxError}</div>
+              <div className="dia-agent-msg" style={{ color: "#ff4d6d" }}>
+                Erreur : {signauxError}
+              </div>
             ) : signaux.length === 0 ? (
               <div className="dia-agent-msg">Aucun signal enregistré.</div>
             ) : (
@@ -880,7 +1059,7 @@ export default function DashboardIA() {
                 {signaux.map((s) => (
                   <div key={s.id} className="dia-risk-item">
                     <span title={s.commentaire_ia || ""}>
-                      {s.agents_ia?.nom_agent || "Agent"} — {s.type_signal}
+                      {s.type_signal || "Signal"} — {s.commentaire_ia ? s.commentaire_ia.slice(0, 30) : "Manuel"}
                     </span>
                     <strong style={{ color: "#5ee7ff" }}>{s.prix_entree}</strong>
                   </div>
@@ -894,7 +1073,9 @@ export default function DashboardIA() {
           <div className="dia-panel dia-chart-panel">
             <div className="dia-panel-header">
               <span className="dia-panel-title">{symbol} — Graphique & Niveaux</span>
-              <span className="dia-price-tag">{chartStats.lastPrice.toFixed(2)} ({chartStats.changePct}%)</span>
+              <span className="dia-price-tag">
+                {chartStats.lastPrice.toFixed(2)} ({chartStats.changePct}%)
+              </span>
             </div>
             <div className="dia-chart-box">
               <svg viewBox={`0 0 ${chartW} ${chartH}`} preserveAspectRatio="none" className="dia-chart-svg">
