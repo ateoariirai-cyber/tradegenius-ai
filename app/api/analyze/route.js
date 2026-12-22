@@ -1,6 +1,6 @@
 // app/api/analyze/route.js
 import { NextResponse } from 'next/server';
-import { calculateEMA, calculateRSI, calculateATR } from '../../lib/indicators-engine';
+import { calculateEMA, calculateRSI, calculateATR } from '../../../lib/indicators-engine';
 
 export async function POST(req) {
   try {
