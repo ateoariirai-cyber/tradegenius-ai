@@ -1,128 +1,93 @@
 // app/dashboard-ia/xau-data.js
-// Lit XM depuis Supabase (xm_candles + account_snapshots) + fallback Binance PAXGUSDT
-
+// XAUUSD = XM uniquement via Supabase. PAXG = référence secondaire, jamais pour trader.
 import { supabase } from "../supabase";
 
-const PAIR = "PAXGUSDT";
-const BASE = "https://api.binance.com/api/v3";
+const MAX_AGE_SEC = 180; // bougie 1m max 3 min
+
+function validCandle(r) {
+  const o = Number(r.open), h = Number(r.high), l = Number(r.low), c = Number(r.close);
+  const v = Number(r.volume ?? 0);
+  if (![o, h, l, c].every((x) => Number.isFinite(x) && x > 0)) return false;
+  if (h < Math.max(o, c) || l > Math.min(o, c)) return false;
+  if (!Number.isFinite(v) || v < 0) return false;
+  return true;
+}
 
 export async function fetchXauPrice() {
-  const timestamp = new Date().toISOString();
+  const { data, error } = await supabase
+    .from("xm_candles")
+    .select("time,open,high,low,close,volume")
+    .eq("symbol", "XAUUSD")
+    .eq("timeframe", "1m")
+    .order("time", { ascending: false })
+    .limit(1);
 
-  // 1) XM réel via Supabase (dernière bougie M5)
-  try {
-    const { data, error } = await supabase
-      .from("xm_candles")
-      .select("close, time")
-      .eq("symbol", "XAUUSD")
-      .eq("timeframe", "5m")
-      .order("time", { ascending: false })
-      .limit(1);
-
-    if (!error && data && data.length > 0) {
-      const price = parseFloat(data[0].close);
-      if (Number.isFinite(price) && price > 0) {
-        return {
-          symbol: "XAUUSD",
-          price,
-          timestamp,
-          source: "XM via Supabase (Python)",
-          status: "LIVE",
-        };
-      }
-    }
-  } catch (_) {}
-
-  // 2) Fallback Binance PAXGUSDT
-  try {
-    const res = await fetch(`${BASE}/ticker/price?symbol=${PAIR}`);
-    if (!res.ok) throw new Error("Erreur réseau Binance PAXG");
-    const data = await res.json();
-    const price = parseFloat(data.price);
-    if (!Number.isFinite(price) || price <= 0) throw new Error("Prix PAXG invalide");
-    return {
-      symbol: "XAUUSD",
-      price,
-      timestamp,
-      source: "Binance PAXGUSDT (fallback)",
-      status: "LIVE",
-    };
-  } catch (error) {
-    return {
-      symbol: "XAUUSD",
-      price: null,
-      timestamp,
-      source: "XM + Binance",
-      status: "ERROR",
-      error: error.message,
-    };
+  if (error) {
+    return { symbol: "XAUUSD", price: null, timestamp: null, source: "XM Supabase", status: "ERROR", error: error.message };
   }
+  if (!data || data.length === 0) {
+    return { symbol: "XAUUSD", price: null, timestamp: null, source: "XM Supabase", status: "UNAVAILABLE", error: "Aucune bougie XM 1m" };
+  }
+
+  const c = data[0];
+  if (!validCandle(c)) {
+    return { symbol: "XAUUSD", price: null, timestamp: c.time, source: "XM Supabase", status: "INVALID_CANDLE", error: "OHLC/volume invalide" };
+  }
+
+  const candleMs = Date.parse(c.time);
+  const ageSec = (Date.now() - candleMs) / 1000;
+  if (!Number.isFinite(ageSec) || ageSec > MAX_AGE_SEC) {
+    return { symbol: "XAUUSD", price: null, timestamp: c.time, source: "XM Supabase", status: "STALE", ageSec, error: "Données XM périmées" };
+  }
+
+  return {
+    symbol: "XAUUSD",
+    price: Number(c.close),
+    timestamp: c.time, // timestamp de la bougie, pas de la lecture
+    source: "XM via Supabase (Python)",
+    status: "LIVE",
+    ageSec,
+  };
 }
 
 export async function fetchXauHistorical(timeframe = "1h", limit = 200) {
-  // 1) XM réel via Supabase
-  try {
-    const { data, error } = await supabase
-      .from("xm_candles")
-      .select("*")
-      .eq("symbol", "XAUUSD")
-      .eq("timeframe", timeframe)
-      .order("time", { ascending: false })
-      .limit(limit);
+  const { data, error } = await supabase
+    .from("xm_candles")
+    .select("time,open,high,low,close,volume")
+    .eq("symbol", "XAUUSD")
+    .eq("timeframe", timeframe)
+    .order("time", { ascending: false })
+    .limit(limit);
 
-    if (!error && Array.isArray(data) && data.length > 0) {
-      return data
-        .map((r) => ({
-          time: r.time,
-          open: parseFloat(r.open),
-          high: parseFloat(r.high),
-          low: parseFloat(r.low),
-          close: parseFloat(r.close),
-          volume: parseFloat(r.volume ?? 0),
-          closed: true,
-        }))
-        .filter((c) => Number.isFinite(c.close) && c.close > 0)
-        .reverse();
-    }
-  } catch (_) {}
-
-  // 2) Fallback Binance
-  const mapTf = { "1m": "1m", "5m": "5m", "15m": "15m", "1h": "1h" };
-  const interval = mapTf[timeframe] || "1h";
-
-  try {
-    const res = await fetch(`${BASE}/klines?symbol=${PAIR}&interval=${interval}&limit=${limit + 1}`);
-    if (!res.ok) throw new Error("Erreur réseau Binance Klines PAXG");
-    const raw = await res.json();
-    if (!Array.isArray(raw)) return [];
-
-    const now = Date.now();
-    const candles = [];
-    let lastOpenTime = -Infinity;
-
-    for (const k of raw) {
-      const openTime = Number(k[0]);
-      const closeTime = Number(k[6]);
-      const open = parseFloat(k[1]);
-      const high = parseFloat(k[2]);
-      const low = parseFloat(k[3]);
-      const close = parseFloat(k[4]);
-      const volume = parseFloat(k[5]);
-
-      if (!Number.isFinite(closeTime) || closeTime >= now) continue;
-      if (![open, high, low, close].every((x) => Number.isFinite(x) && x > 0)) continue;
-      if (openTime <= lastOpenTime) continue;
-
-      lastOpenTime = openTime;
-      candles.push({
-        time: new Date(openTime).toISOString(),
-        open, high, low, close, volume, closed: true,
-      });
-    }
-
-    return candles.slice(-limit);
-  } catch (error) {
-    console.error("XAU Data Error:", error);
+  if (error) {
+    console.error("XM historical error:", error.message);
     return [];
+  }
+
+  const map = new Map();
+  for (const r of data || []) {
+    if (!validCandle(r)) continue;
+    map.set(r.time, {
+      time: r.time,
+      open: Number(r.open),
+      high: Number(r.high),
+      low: Number(r.low),
+      close: Number(r.close),
+      volume: Number(r.volume ?? 0),
+      closed: true,
+    });
+  }
+  return Array.from(map.values()).sort((a, b) => new Date(a.time) - new Date(b.time));
+}
+
+// Référence secondaire uniquement — jamais utilisée pour valider un trade XAUUSD
+export async function fetchPaxgReference() {
+  try {
+    const res = await fetch("https://api.binance.com/api/v3/ticker/price?symbol=PAXGUSDT");
+    if (!res.ok) throw new Error("Erreur PAXG");
+    const j = await res.json();
+    return { symbol: "PAXG", price: Number(j.price), source: "Binance PAXGUSDT", status: "REFERENCE_ONLY" };
+  } catch (e) {
+    return { symbol: "PAXG", price: null, source: "Binance PAXGUSDT", status: "ERROR", error: e.message };
   }
 }
