@@ -2,7 +2,21 @@
 // XAUUSD = XM uniquement via Supabase. PAXG = référence secondaire, jamais pour trader.
 import { supabase } from "../supabase";
 
-const MAX_AGE_SEC = 180; // bougie 1m max 3 min
+const MAX_AGE_SEC = 180; // bougie 1m max 3 min quand marché ouvert
+
+// Pause Or : vendredi 11h00 heure de Polynésie française (UTC-10) -> dimanche 14h00 locale
+export function isGoldMarketPaused(date = new Date()) {
+  const utcMs = date.getTime() + date.getTimezoneOffset() * 60000;
+  const tahiti = new Date(utcMs - 10 * 3600000); // UTC-10
+  const day = tahiti.getDay(); // 0=Dim, 5=Ven, 6=Sam
+  const hour = tahiti.getHours();
+  const min = tahiti.getMinutes();
+
+  if (day === 5 && (hour > 11 || (hour === 11 && min >= 0))) return true; // Ven >= 11h00
+  if (day === 6) return true; // Samedi
+  if (day === 0 && hour < 14) return true; // Dimanche avant 14h00 locale
+  return false;
+}
 
 function validCandle(r) {
   const o = Number(r.open), h = Number(r.high), l = Number(r.low), c = Number(r.close);
@@ -14,6 +28,9 @@ function validCandle(r) {
 }
 
 export async function fetchXauPrice() {
+  const now = new Date();
+  const paused = isGoldMarketPaused(now);
+
   const { data, error } = await supabase
     .from("xm_candles")
     .select("time,open,high,low,close,volume")
@@ -23,29 +40,64 @@ export async function fetchXauPrice() {
     .limit(1);
 
   if (error) {
-    return { symbol: "XAUUSD", price: null, timestamp: null, source: "XM Supabase", status: "ERROR", error: error.message };
+    return {
+      symbol: "XAUUSD", price: null, timestamp: null,
+      source: "XM Supabase", status: "ERROR", marketOpen: false, error: error.message,
+    };
   }
+
   if (!data || data.length === 0) {
-    return { symbol: "XAUUSD", price: null, timestamp: null, source: "XM Supabase", status: "UNAVAILABLE", error: "Aucune bougie XM 1m" };
+    return {
+      symbol: "XAUUSD", price: null, timestamp: null,
+      source: "XM Supabase", status: paused ? "MARKET_CLOSED" : "UNAVAILABLE",
+      marketOpen: false, error: paused ? "Marché de l'or en pause (vendredi 11h -> dimanche 14h Tahiti)" : "Aucune bougie XM 1m",
+    };
   }
 
   const c = data[0];
   if (!validCandle(c)) {
-    return { symbol: "XAUUSD", price: null, timestamp: c.time, source: "XM Supabase", status: "INVALID_CANDLE", error: "OHLC/volume invalide" };
+    return {
+      symbol: "XAUUSD", price: null, timestamp: c.time,
+      source: "XM Supabase", status: "INVALID_CANDLE", marketOpen: false,
+      error: "OHLC/volume invalide",
+    };
   }
 
   const candleMs = Date.parse(c.time);
   const ageSec = (Date.now() - candleMs) / 1000;
+
+  if (paused) {
+    return {
+      symbol: "XAUUSD",
+      price: Number(c.close),
+      timestamp: c.time,
+      source: "XM Supabase (pause vendredi 11h Tahiti)",
+      status: "MARKET_CLOSED",
+      marketOpen: false,
+      ageSec,
+    };
+  }
+
   if (!Number.isFinite(ageSec) || ageSec > MAX_AGE_SEC) {
-    return { symbol: "XAUUSD", price: null, timestamp: c.time, source: "XM Supabase", status: "STALE", ageSec, error: "Données XM périmées" };
+    return {
+      symbol: "XAUUSD",
+      price: Number(c.close),
+      timestamp: c.time,
+      source: "XM Supabase",
+      status: "STALE",
+      marketOpen: false,
+      ageSec,
+      error: "Données XM périmées / marché fermé",
+    };
   }
 
   return {
     symbol: "XAUUSD",
     price: Number(c.close),
-    timestamp: c.time, // timestamp de la bougie, pas de la lecture
+    timestamp: c.time, // timestamp de la bougie
     source: "XM via Supabase (Python)",
     status: "LIVE",
+    marketOpen: true,
     ageSec,
   };
 }
