@@ -1,5 +1,7 @@
 "use client";
-
+import AgentsReport from "./AgentsReport";
+import RealTimeChart from "./RealTimeChart";
+import GoldFlowProfile from "./GoldFlowProfile";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { supabase } from "../supabase";
 import { analyzeBtcSignal } from "./btc-strategy";
