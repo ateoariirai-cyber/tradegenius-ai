@@ -1,4 +1,5 @@
 "use client";
+
 import AgentsReport from "./AgentsReport";
 import RealTimeChart from "./RealTimeChart";
 import GoldFlowProfile from "./GoldFlowProfile";
@@ -21,6 +22,19 @@ const AGENTS = [
   { id: "trailing_stop", step: "6️⃣", name: "Trailing Stop", role: "Break-even + trailing (PC)" },
   { id: "sniper_entry", step: "7️⃣", name: "Sniper Entry", role: "Validation finale + AI Supervisor" },
 ];
+
+// ---------- Pause Or : vendredi 11h00 Tahiti (UTC-10) -> dimanche 14h00 locale ----------
+function isGoldMarketPaused(date = new Date()) {
+  const utcMs = date.getTime() + date.getTimezoneOffset() * 60000;
+  const tahiti = new Date(utcMs - 10 * 3600000);
+  const day = tahiti.getDay(); // 0=Dim, 5=Ven, 6=Sam
+  const hour = tahiti.getHours();
+  const min = tahiti.getMinutes();
+  if (day === 5 && (hour > 11 || (hour === 11 && min >= 0))) return true;
+  if (day === 6) return true;
+  if (day === 0 && hour < 14) return true;
+  return false;
+}
 
 // ---------- Maths utilitaires ----------
 function ema(values, period) {
@@ -239,6 +253,18 @@ export default function DashboardIA() {
     busyRef.current = runningGlobal;
   }, [runningGlobal]);
 
+  const logReport = async (agentId, agentName, sym, status, report) => {
+    try {
+      await supabase.from("agent_reports").insert([{
+        agent_id: agentId,
+        agent_name: agentName,
+        symbol: sym,
+        status,
+        report,
+      }]);
+    } catch (_) {}
+  };
+
   const chargerCapital = async () => {
     try {
       const { data, error } = await supabase
@@ -386,9 +412,14 @@ export default function DashboardIA() {
     }
   };
 
-  // ---- Cycle XAUUSD : GOLD LIQUIDITY HUNTER ----
+  // ---- Cycle XAUUSD : GOLD LIQUIDITY HUNTER (pause vendredi 11h Tahiti) ----
   const runGoldCycle = async (isAuto = false) => {
     if (busyRef.current) return;
+    if (isGoldMarketPaused()) {
+      setGoldInfo({ signal: "NO_TRADE", reason: "Marché de l'or en pause (vendredi 11h -> dimanche 14h Tahiti). BTC continue 24/7." });
+      setLastDecision({ action: "MARCHÉ FERMÉ", risk: "--", confidence: "--", veto: true });
+      return;
+    }
     setRunningGlobal(true);
     setCycleError("");
     if (isAuto) setLastAutoRun(new Date());
@@ -412,8 +443,11 @@ export default function DashboardIA() {
       if (!priceData.price) {
         setGoldInfo({ signal: "NO_TRADE", reason: `XM indisponible (${priceData.status}) ${priceData.error || ""}` });
         setLastDecision({ action: "XM INDISPONIBLE", risk: "--", confidence: "--", veto: true });
+        await logReport("data_engine", "Data Engine", "XAUUSD", "error", `XM indisponible (${priceData.status})`);
         return;
       }
+
+      await logReport("data_engine", "Data Engine", "XAUUSD", "ok", `Source XM: ${priceData.source || "XM"} — ${priceData.status}`);
 
       const info = evaluateGoldLiquidityHunter({ candlesM5: c5, candlesM1: c1 });
       setGoldInfo(info);
@@ -424,6 +458,11 @@ export default function DashboardIA() {
         veto: info.signal === "NO_TRADE",
       });
       setLastCycle({ action: info.signal, logs: [`[GOLD Strategy] : ${info.signal} — ${info.reason}`] });
+
+      const veto = info.signal === "NO_TRADE";
+      await logReport("risk_guardian", "Risk Guardian", "XAUUSD", veto ? "veto" : "ok", veto ? "NO_TRADE" : "Signal validé");
+      await logReport("liquidity_hunter", "Liquidity Hunter", "XAUUSD", "ok", info.reason);
+      await logReport("order_flow", "Order Flow / Stratégie", "XAUUSD", veto ? "idle" : "ok", info.reason);
 
       if (info.signal === "BUY" || info.signal === "SELL") {
         setPendingTrade((prev) => prev || {
@@ -442,7 +481,7 @@ export default function DashboardIA() {
     }
   };
 
-  // ---- Cycle BTCUSD : BTC STRATEGY ----
+  // ---- Cycle BTCUSD : BTC STRATEGY 24/7 ----
   const runBtcCycle = async (isAuto = false) => {
     if (busyRef.current) return;
     setRunningGlobal(true);
@@ -475,6 +514,10 @@ export default function DashboardIA() {
       });
       setLastCycle({ action: info.signal, logs: [`[BTC Strategy] : ${info.signal} — ${info.reason}`] });
 
+      const veto = info.signal === "NO_TRADE";
+      await logReport("risk_guardian", "Risk Guardian", "BTCUSD", veto ? "veto" : "ok", veto ? "NO_TRADE" : "Signal BTC validé");
+      await logReport("market_intel", "Market Intel + Technical", "BTCUSD", "ok", info.reason);
+
       if (info.signal === "BUY" || info.signal === "SELL") {
         setPendingTrade((prev) => prev || {
           source: "BTC STRATEGY",
@@ -500,9 +543,12 @@ export default function DashboardIA() {
 
   useEffect(() => {
     if (!autoRefresh) return;
-    const iv = setInterval(() => runActiveRef.current(true), 10000);
+    const iv = setInterval(() => {
+      if (symbol === "XAUUSD" && isGoldMarketPaused()) return;
+      runActiveRef.current(true);
+    }, 10000);
     return () => clearInterval(iv);
-  }, [autoRefresh]);
+  }, [autoRefresh, symbol]);
 
   const handleExecuteTrade = async () => {
     if (!pendingTrade || !tradeConfirmed || executingTrade) return;
@@ -562,11 +608,6 @@ export default function DashboardIA() {
     }
   };
 
-  const chartW = 760;
-  const chartH = 220;
-  const priceSpan = Math.max(1, chartStats.max - chartStats.min);
-  const yOf = (price) => chartH - ((price - chartStats.min) / priceSpan) * (chartH - 30) - 15;
-
   return (
     <div className="dia-root">
       <header className="dia-topbar">
@@ -574,7 +615,9 @@ export default function DashboardIA() {
           <span className="dia-live-dot" />
           <h1 className="dia-title">Tableau de bord IA</h1>
           <span className="dia-badge-live">
-            {symbol === "XAUUSD" ? "XAUUSD → GOLD LIQUIDITY" : "BTCUSD → BTC STRATEGY"}
+            {symbol === "XAUUSD"
+              ? isGoldMarketPaused() ? "XAUUSD → MARCHÉ FERMÉ" : "XAUUSD → GOLD LIQUIDITY"
+              : "BTCUSD → BTC STRATEGY 24/7"}
           </span>
         </div>
         <div className="dia-topbar-actions">
@@ -640,6 +683,9 @@ export default function DashboardIA() {
           {capitalMessage && <span style={{ fontSize: 12, color: "#9fc3e0" }}>{capitalMessage}</span>}
         </div>
       </section>
+
+      {/* Tableau des 9 agents */}
+      <AgentsReport />
 
       {symbol === "XAUUSD" && goldInfo && (
         <section className="dia-panel" style={{ marginBottom: 12, borderColor: "rgba(94,231,255,0.35)" }}>
@@ -767,7 +813,7 @@ export default function DashboardIA() {
                 <circle cx="74" cy="128" r="3.5" fill="#ff5f9e" />
                 <circle cx="120" cy="134" r="3" fill="#00e6a8" />
                 <text x="100" y="96" textAnchor="middle" fill="#5ee7ff" fontSize="13" fontWeight="800">
-                  {symbol === "BTCUSD" ? "BTC LIVE" : "GOLD LIVE"}
+                  {symbol === "BTCUSD" ? "BTC LIVE" : isGoldMarketPaused() ? "PAUSE OR" : "GOLD LIVE"}
                 </text>
                 <text x="100" y="114" textAnchor="middle" fill="#9fc3e0" fontSize="10">
                   {symbol === "BTCUSD" ? "BTC Strategy" : "Liquidity Hunter"}
@@ -830,76 +876,15 @@ export default function DashboardIA() {
         <main className="dia-center">
           <div className="dia-panel dia-chart-panel">
             <div className="dia-panel-header">
-              <span className="dia-panel-title">{symbol} — Graphique & Niveaux</span>
+              <span className="dia-panel-title">{symbol} — Graphique temps réel</span>
               <span className="dia-price-tag">{chartStats.lastPrice.toFixed(2)} ({chartStats.changePct}%)</span>
             </div>
-            <div className="dia-chart-box">
-              <svg viewBox={`0 0 ${chartW} ${chartH}`} preserveAspectRatio="none" className="dia-chart-svg">
-                {[0.2, 0.4, 0.6, 0.8].map((p) => (
-                  <line key={p} x1="0" y1={chartH * p} x2={chartW} y2={chartH * p} stroke="rgba(94,231,255,0.08)" strokeWidth="1" />
-                ))}
-                <polygon
-                  points={`0,${chartH - 20} 120,${chartH - 55} 260,${chartH - 95} 410,${chartH - 130} 560,${chartH - 115} ${chartW},${chartH - 145} ${chartW},${chartH} 0,${chartH}`}
-                  fill="rgba(0, 160, 255, 0.10)"
-                />
-                <polyline
-                  fill="none"
-                  stroke="#5ee7ff"
-                  strokeWidth="2"
-                  points={candles.map((c, i) => `${((i / (candles.length - 1)) * (chartW - 20) + 10).toFixed(1)},${yOf((c.open + c.close) / 2).toFixed(1)}`).join(" ")}
-                />
-                {candles.map((c, i) => {
-                  const stepX = (chartW - 24) / candles.length;
-                  const x = 12 + i * stepX + stepX / 2;
-                  const yOpen = yOf(c.open);
-                  const yClose = yOf(c.close);
-                  const yHigh = yOf(c.high);
-                  const yLow = yOf(c.low);
-                  const bodyY = Math.min(yOpen, yClose);
-                  const bodyH = Math.max(2.5, Math.abs(yClose - yOpen));
-                  const color = c.up ? "#00e6a8" : "#ff5f6d";
-                  return (
-                    <g key={i}>
-                      <line x1={x} y1={yHigh} x2={x} y2={yLow} stroke={color} strokeWidth="1.2" />
-                      <rect x={x - stepX * 0.28} y={bodyY} width={Math.max(3, stepX * 0.56)} height={bodyH} fill={color} rx="1" />
-                    </g>
-                  );
-                })}
-              </svg>
+            <div className="dia-chart-box" style={{ height: 300 }}>
+              <RealTimeChart symbol={symbol} timeframe="1m" height={300} />
             </div>
           </div>
 
-          <div className="dia-panel">
-            <div className="dia-panel-title">Oscillateurs — Order Flow / RSI / Liquidité</div>
-            <div className="dia-subchart">
-              <svg viewBox="0 0 760 110" preserveAspectRatio="none" className="dia-chart-svg">
-                <line x1="0" y1="55" x2="760" y2="55" stroke="rgba(94,231,255,0.2)" strokeDasharray="4 4" />
-                <polyline fill="none" stroke="#dceeff" strokeWidth="2" points="0,68 50,52 100,74 150,38 200,62 250,30 300,58 350,42 400,76 450,35 500,54 550,28 600,64 650,44 700,60 760,48" />
-                <polyline fill="none" stroke="#5ee7ff" strokeWidth="2" points="0,52 50,72 100,46 150,66 200,40 250,60 300,44 350,74 400,50 450,68 500,36 550,58 600,42 650,70 700,45 760,62" />
-                <polyline fill="none" stroke="#ff5f9e" strokeWidth="1.8" strokeDasharray="5 4" points="0,78 60,60 120,82 180,48 240,70 300,40 360,68 420,52 480,84 540,45 600,72 660,50 720,68 760,56" />
-              </svg>
-            </div>
-          </div>
-
-          <div className="dia-panel">
-            <div className="dia-panel-title">Profil de Volume & Absorption</div>
-            <div className="dia-subchart dia-area-chart">
-              <svg viewBox="0 0 760 110" preserveAspectRatio="none" className="dia-chart-svg">
-                <defs>
-                  <linearGradient id="cyanArea" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#5ee7ff" stopOpacity="0.65" />
-                    <stop offset="100%" stopColor="#5ee7ff" stopOpacity="0.04" />
-                  </linearGradient>
-                </defs>
-                <polygon
-                  points="0,95 45,70 95,82 145,48 195,68 245,30 295,58 345,38 395,74 445,45 495,64 545,28 595,60 645,42 695,72 760,50 760,110 0,110"
-                  fill="url(#cyanArea)"
-                  stroke="#5ee7ff"
-                  strokeWidth="2"
-                />
-              </svg>
-            </div>
-          </div>
+          <GoldFlowProfile symbol={symbol} />
 
           <div className="dia-panel">
             <div className="dia-panel-header">
