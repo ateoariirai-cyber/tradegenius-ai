@@ -32,6 +32,7 @@ import { calculateAllIndicators } from "../../lib/indicators-engine";
 import { analyzeBtcSignal } from "../../lib/btc-strategy";
 import { fetchXauPrice, fetchXauHistorical } from "../../lib/xau-data";
 import { evaluateGoldLiquidityHunter } from "../../lib/gold-liquidity-strategy";
+import { analyserOrderFlowProfile, fluxConfirmeSignal } from "../../lib/orderflow-profile";
 import { checkRiskGuardianVeto } from "../../lib/risk-engine";
 import { checkNews } from "../../lib/news-intelligence-agent";
 
@@ -375,7 +376,7 @@ export function RobotsProvider({ children }) {
         });
         return;
       }
-      const goldInfo = evaluateGoldLiquidityHunter({
+      let goldInfo = evaluateGoldLiquidityHunter({
         candlesM5, candlesM1,
         vwap: indicators?.vwap ?? null,
         poc: indicators?.poc ?? null,
@@ -383,6 +384,22 @@ export function RobotsProvider({ children }) {
         dailyTrades: 0, consecutiveLosses: 0, dailyLossPct: 0,
         openPositions: 0, newsBlocked: news.blocked,
       });
+
+      // Order Flow + Volume Profile : analyse propre, prise en compte
+      // par le robot. Un flux franchement contraire bloque le signal.
+      const flux = analyserOrderFlowProfile(candlesM5);
+      if (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") {
+        const confirmation = fluxConfirmeSignal(flux, goldInfo.signal);
+        if (!confirmation.confirme) {
+          goldInfo = {
+            signal: "NO_TRADE",
+            reason: `Signal ${goldInfo.signal} bloqué par l'order flow : ${confirmation.raison}`,
+            entry: null, sl: null, tp: null,
+          };
+        } else {
+          goldInfo = { ...goldInfo, reason: `${goldInfo.reason} + order flow confirmé (${flux.raison})` };
+        }
+      }
 
       // Veto commun réel : Risk Guardian vérifie solde et pertes.
       const risque = await vetoRisque();
@@ -409,8 +426,12 @@ export function RobotsProvider({ children }) {
         data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}` },
         news: { status: "idle", report: news.reason },
         liquidity: { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: goldInfo.reason },
-        volume: { status: "ok", report: `VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc} (volumes XM)` },
-        strategie: { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: goldInfo.reason },
+        volume: flux.ok
+          ? { status: "ok", report: `Volume Profile M5 : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc}` }
+          : { status: "idle", report: flux.raison },
+        strategie: flux.ok
+          ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow : ${flux.raison} | Stratégie : ${goldInfo.reason}` }
+          : { status: "idle", report: `${flux.raison} | Stratégie : ${goldInfo.reason}` },
       });
 
       if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
