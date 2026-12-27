@@ -1,0 +1,558 @@
+"use client";
+
+// Séparation Or / BTC (étapes 1 à 5 du plan, 27 décembre 2026).
+//
+// Ce fournisseur vit dans app/dashboard-ia/layout.js : il reste monté
+// quand on navigue entre l'écran commun (/dashboard-ia), l'écran Or
+// (/dashboard-ia/or) et l'écran BTC (/dashboard-ia/btc). Les deux
+// robots tournent donc en parallèle, chacun avec son cycle, son état,
+// son journal et son anti-doublon, quel que soit l'écran affiché.
+//
+// Restent communs, volontairement : le capital (account_snapshots),
+// les interrupteurs d'agents (agent_controls) dont le veto Risk
+// Guardian, et le kill switch général (CLOSE_ALL). C'est le même
+// compte : la limite de perte quotidienne Or+BTC et le veto restent
+// au-dessus des deux robots.
+//
+// Les stratégies actuelles sont conservées telles quelles (Or :
+// gold-liquidity-strategy, BTC : btc-strategy). Le branchement AMD
+// Gold et BTC Tendance est l'étape 6, après accord séparé.
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { supabase } from "../../lib/supabase";
+import { fetchMarketPrice, fetchHistoricalData } from "../../lib/data-engine";
+import { calculateAllIndicators } from "../../lib/indicators-engine";
+import { analyzeBtcSignal } from "../../lib/btc-strategy";
+import { fetchXauPrice, fetchXauHistorical } from "../../lib/xau-data";
+import { evaluateGoldLiquidityHunter } from "../../lib/gold-liquidity-strategy";
+import { checkRiskGuardianVeto } from "../../lib/risk-engine";
+import { checkNews } from "../../lib/news-intelligence-agent";
+
+export const ROBOT_OR = "XAUUSD";
+export const ROBOT_BTC = "BTCUSD";
+
+// Interrupteur propre à chaque robot (lignes agent_controls déjà lues
+// par l'ancien code, maintenant basculables à l'écran).
+export const ROBOT_SWITCH = {
+  XAUUSD: "gold_strategy_agent",
+  BTCUSD: "btc_strategy_agent",
+};
+
+// ---------- Pause Or : vendredi 11h00 Tahiti (UTC-10) -> dimanche 14h00 locale ----------
+export function isGoldMarketPaused(date = new Date()) {
+  const utcMs = date.getTime() + date.getTimezoneOffset() * 60000;
+  const tahiti = new Date(utcMs - 10 * 3600000);
+  const day = tahiti.getDay(); // 0=Dim, 5=Ven, 6=Sam
+  const hour = tahiti.getHours();
+  const min = tahiti.getMinutes();
+  if (day === 5 && (hour > 11 || (hour === 11 && min >= 0))) return true;
+  if (day === 6) return true;
+  if (day === 0 && hour < 14) return true;
+  return false;
+}
+
+function etatInitialRobot() {
+  return {
+    running: false,
+    auto: true,
+    lastAutoRun: null,
+    livePrice: null,
+    dataSource: "APERÇU — lance le cycle pour charger LIVE",
+    strategyInfo: null,
+    decision: { action: "EN ATTENTE", risk: "<= 0.50%", confidence: "--", veto: false },
+    cycle: null,
+    error: "",
+    signaux: [],
+    signauxError: "",
+    stats: { total: null, buy: null, sell: null },
+  };
+}
+
+const RobotsContext = createContext(null);
+
+export function useRobots() {
+  const ctx = useContext(RobotsContext);
+  if (!ctx) throw new Error("useRobots doit être utilisé dans RobotsProvider");
+  return ctx;
+}
+
+export function RobotsProvider({ children }) {
+  // Un état par robot : le cycle de l'un n'écrase plus l'autre.
+  const [robots, setRobots] = useState(() => ({
+    XAUUSD: etatInitialRobot(),
+    BTCUSD: etatInitialRobot(),
+  }));
+  const [goldPaused, setGoldPaused] = useState(() => isGoldMarketPaused());
+
+  // Commun aux deux robots.
+  const [xmBalance, setXmBalance] = useState(null);
+  const [agentControls, setAgentControls] = useState({});
+
+  // Miroirs en ref pour les minuteurs (évite de relancer les intervalles).
+  const controlsRef = useRef(agentControls);
+  const balanceRef = useRef(xmBalance);
+  const autoRef = useRef({ XAUUSD: true, BTCUSD: true });
+  const livePriceRef = useRef({ XAUUSD: null, BTCUSD: null });
+  // Anti-doublon par robot : clé du dernier signal validé inséré.
+  const busyRef = useRef({ XAUUSD: false, BTCUSD: false });
+  const lastSignalKeyRef = useRef({ XAUUSD: null, BTCUSD: null });
+
+  useEffect(() => { controlsRef.current = agentControls; }, [agentControls]);
+  useEffect(() => { balanceRef.current = xmBalance; }, [xmBalance]);
+
+  const patchRobot = useCallback((symbol, patch) => {
+    setRobots((prev) => ({ ...prev, [symbol]: { ...prev[symbol], ...patch } }));
+  }, []);
+
+  // Pause Or vérifiée toutes les 30s (le BTC n'est pas concerné).
+  useEffect(() => {
+    const check = () => setGoldPaused(isGoldMarketPaused());
+    check();
+    const iv = setInterval(check, 30000);
+    return () => clearInterval(iv);
+  }, []);
+
+  // ---- Chargements Supabase ----
+  const chargerCapital = useCallback(async () => {
+    const { data } = await supabase
+      .from("account_snapshots")
+      .select("balance")
+      .order("created_at", { ascending: false })
+      .limit(1);
+    if (data && data.length > 0) setXmBalance(Number(data[0].balance));
+  }, []);
+
+  // Signaux et statistiques filtrés par symbole : chaque robot ne voit
+  // que les siens.
+  const chargerSignaux = useCallback(async (symbol) => {
+    const { data, error } = await supabase
+      .from("signaux_marche")
+      .select("*")
+      .eq("symbol", symbol)
+      .order("cree_le", { ascending: false })
+      .limit(8);
+    if (error) {
+      patchRobot(symbol, { signauxError: error.message });
+    } else {
+      patchRobot(symbol, { signauxError: "", signaux: data || [] });
+    }
+    const compter = async (typeSignal) => {
+      let q = supabase
+        .from("signaux_marche")
+        .select("id", { count: "exact", head: true })
+        .eq("symbol", symbol);
+      if (typeSignal) q = q.eq("type_signal", typeSignal);
+      const { count, error: err } = await q;
+      return err ? null : count;
+    };
+    const [total, buy, sell] = await Promise.all([
+      compter(null),
+      compter("BUY"),
+      compter("SELL"),
+    ]);
+    patchRobot(symbol, { stats: { total, buy, sell } });
+  }, [patchRobot]);
+
+  const chargerControles = useCallback(async () => {
+    const { data } = await supabase.from("agent_controls").select("agent_id,enabled");
+    const map = {};
+    (data || []).forEach((r) => { map[r.agent_id] = r.enabled; });
+    setAgentControls(map);
+  }, []);
+
+  useEffect(() => {
+    chargerCapital();
+    chargerSignaux(ROBOT_OR);
+    chargerSignaux(ROBOT_BTC);
+    chargerControles();
+  }, [chargerCapital, chargerSignaux, chargerControles]);
+
+  useEffect(() => {
+    const ch = supabase
+      .channel("dashboard-ia-rt")
+      .on("postgres_changes", { event: "*", schema: "public", table: "signaux_marche" }, (payload) => {
+        const sym = payload.new?.symbol || payload.old?.symbol;
+        if (sym === ROBOT_OR || sym === ROBOT_BTC) chargerSignaux(sym);
+        else { chargerSignaux(ROBOT_OR); chargerSignaux(ROBOT_BTC); }
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "account_snapshots" }, chargerCapital)
+      .on("postgres_changes", { event: "*", schema: "public", table: "agent_controls" }, chargerControles)
+      .subscribe();
+    return () => { supabase.removeChannel(ch); };
+  }, [chargerSignaux, chargerCapital, chargerControles]);
+
+  // Prix LIVE des deux robots toutes les 10s, indépendamment de l'écran.
+  useEffect(() => {
+    let stopped = false;
+    const tick = async () => {
+      try {
+        const res = await fetch("https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT");
+        if (res.ok) {
+          const j = await res.json();
+          const p = parseFloat(j.price);
+          if (!stopped && Number.isFinite(p)) {
+            livePriceRef.current.BTCUSD = p;
+            patchRobot(ROBOT_BTC, { livePrice: p });
+          }
+        }
+      } catch (_) {}
+      try {
+        const data = await fetchXauPrice();
+        if (!stopped && data.price) {
+          livePriceRef.current.XAUUSD = data.price;
+          patchRobot(ROBOT_OR, { livePrice: data.price });
+        }
+      } catch (_) {}
+    };
+    tick();
+    const iv = setInterval(tick, 10000);
+    return () => { stopped = true; clearInterval(iv); };
+  }, [patchRobot]);
+
+  // ---- Commandes communes et par robot ----
+  const toggleAgent = useCallback(async (agentId) => {
+    const current = controlsRef.current[agentId] !== false;
+    const next = !current;
+    await supabase.from("agent_controls").upsert({
+      agent_id: agentId,
+      enabled: next,
+      updated_at: new Date().toISOString(),
+    });
+    setAgentControls((p) => ({ ...p, [agentId]: next }));
+  }, []);
+
+  const setAuto = useCallback((symbol, value) => {
+    autoRef.current[symbol] = value;
+    patchRobot(symbol, { auto: value });
+  }, [patchRobot]);
+
+  // sym = null : kill switch général (tout couper). Sinon, un seul robot.
+  const couperPositions = useCallback(async (sym = null) => {
+    if (!window.confirm(sym ? `Fermer les positions ${sym} ?` : "Fermer TOUTES les positions ?")) return;
+    await supabase.from("trade_commands").insert([
+      { command: sym ? "CLOSE_SYMBOL" : "CLOSE_ALL", symbol: sym, status: "PENDING" },
+    ]);
+  }, []);
+
+  const ecrireRapportAgent = useCallback(async (agentId, agentName, sym, status, report, confidence = null) => {
+    try {
+      await supabase.from("agent_reports").insert([{
+        agent_id: agentId,
+        agent_name: agentName,
+        symbol: sym,
+        status,
+        report,
+        confidence,
+      }]);
+    } catch (_) {}
+  }, []);
+
+  const envoyerSignalValide = useCallback(async (sig) => {
+    const signalKey = [sig.symbol, sig.source, sig.signal, sig.price, sig.sl, sig.tp].join("|");
+    // Anti-doublon propre à chaque robot.
+    if (lastSignalKeyRef.current[sig.symbol] === signalKey) return;
+    const { error } = await supabase.from("signaux_marche").insert([{
+      symbol: sig.symbol,
+      strategy: sig.source,
+      type_signal: sig.signal,
+      prix_entree: sig.price,
+      stop_loss: sig.sl,
+      take_profit: sig.tp,
+      status: "VALIDATED",
+      commentaire_ia: `Auto-validé par ${sig.source} — ${sig.symbol} ${sig.signal} à ${sig.price}`,
+    }]);
+    if (error) throw error;
+    lastSignalKeyRef.current[sig.symbol] = signalKey;
+    chargerSignaux(sig.symbol);
+  }, [chargerSignaux]);
+
+  const agentArrete = useCallback((id) => controlsRef.current[id] === false, []);
+
+  // Rapports des 9 agents : chaque agent dit ce qu'il a réellement
+  // fait dans ce cycle. Market Intel, Trailing Stop et Sniper Entry
+  // ne sont pas branchés dans les cycles live : ils le déclarent au
+  // lieu de recopier la raison de la stratégie.
+  const ecrireRapportsAgents = useCallback(async (sym, infos) => {
+    const lignes = [
+      ["risk_guardian", "Risk Guardian", infos.risk],
+      ["data_engine", "Data Engine", infos.data],
+      ["news_intelligence", "News Intelligence", infos.news],
+      ["liquidity_hunter", "Liquidity Hunter", infos.liquidity],
+      ["volume_sniper", "Volume Sniper", infos.volume],
+      ["market_intel", "Market Intel + Technical", { status: "idle", report: "Non branché dans le cycle live (texte IA seulement sur la page test)." }],
+      ["order_flow", "Order Flow / Stratégie", infos.strategie],
+      ["trailing_stop", "Trailing Stop", { status: "idle", report: "Non branché côté site : gestion des positions sur le PC/MT5." }],
+      ["sniper_entry", "Sniper Entry", { status: "idle", report: "Validation finale non branchée dans le cycle live." }],
+    ];
+    for (const [id, nom, info] of lignes) {
+      if (info) await ecrireRapportAgent(id, nom, sym, info.status, info.report);
+    }
+  }, [ecrireRapportAgent]);
+
+  // Veto Risk Guardian réel (solde, perte du jour, pertes
+  // consécutives), sauf si son interrupteur est coupé à l'écran.
+  const vetoRisque = useCallback(async () => {
+    if (controlsRef.current.risk_guardian === false) {
+      return { approved: true, reason: "Risk Guardian coupé par son interrupteur." };
+    }
+    return checkRiskGuardianVeto(balanceRef.current);
+  }, []);
+
+  // ---- Cycle du robot Or (stratégie actuelle, inchangée) ----
+  const runGoldStrategy = useCallback(async (isAuto = false) => {
+    if (busyRef.current.XAUUSD) return;
+    if (isGoldMarketPaused() || controlsRef.current.gold_strategy_agent === false) {
+      patchRobot(ROBOT_OR, {
+        strategyInfo: { signal: "NO_TRADE", reason: "Or en pause ou robot Or arrêté" },
+        decision: { action: "MARCHÉ FERMÉ", risk: "<= 0.50%", confidence: "--", veto: true },
+      });
+      return;
+    }
+
+    busyRef.current.XAUUSD = true;
+    patchRobot(ROBOT_OR, {
+      running: true,
+      error: "",
+      ...(isAuto ? { lastAutoRun: new Date() } : {}),
+    });
+
+    try {
+      const priceData = await fetchXauPrice();
+      if (priceData.status !== "LIVE") {
+        patchRobot(ROBOT_OR, {
+          strategyInfo: { signal: "NO_TRADE", reason: `XM ${priceData.status}` },
+          decision: { action: `XM ${priceData.status}`, risk: "<= 0.50%", confidence: "--", veto: true },
+        });
+        return;
+      }
+
+      const [candles1h, candlesM15, candlesM5, candlesM1] = await Promise.all([
+        fetchXauHistorical("1h", 200),
+        fetchXauHistorical("15m", 200),
+        fetchXauHistorical("5m", 200),
+        fetchXauHistorical("1m", 200),
+      ]);
+
+      const news = agentArrete("news_intelligence")
+        ? { blocked: false, reason: "News Intelligence coupé par son interrupteur." }
+        : checkNews();
+      const agentsRequisOr = ["data_engine", "liquidity_hunter", "volume_sniper", "order_flow"];
+      const agentOff = agentsRequisOr.find((id) => agentArrete(id));
+      if (agentOff || news.blocked) {
+        const raison = agentOff ? `Agent ${agentOff} coupé par son interrupteur` : news.reason;
+        patchRobot(ROBOT_OR, {
+          strategyInfo: { signal: "NO_TRADE", reason: raison },
+          decision: { action: "NO_TRADE", risk: "<= 0.50%", confidence: "--", veto: true },
+        });
+        return;
+      }
+
+      const indicators = calculateAllIndicators(candles1h);
+      if (indicators?.error || indicators?.vwap == null || indicators?.poc == null) {
+        patchRobot(ROBOT_OR, {
+          strategyInfo: { signal: "NO_TRADE", reason: "Indicateurs Or incomplets (bougies 1h ou volumes XM insuffisants pour VWAP/POC)" },
+          decision: { action: "NO_TRADE", risk: "<= 0.50%", confidence: "--", veto: true },
+        });
+        return;
+      }
+      const goldInfo = evaluateGoldLiquidityHunter({
+        candlesM5, candlesM1,
+        vwap: indicators?.vwap ?? null,
+        poc: indicators?.poc ?? null,
+        accountBalance: balanceRef.current ?? 0,
+        dailyTrades: 0, consecutiveLosses: 0, dailyLossPct: 0,
+        openPositions: 0, newsBlocked: news.blocked,
+      });
+
+      // Veto commun réel : Risk Guardian vérifie solde et pertes.
+      const risque = await vetoRisque();
+      const veto = !risque.approved || goldInfo.signal === "NO_TRADE";
+
+      patchRobot(ROBOT_OR, {
+        dataSource: `${priceData.source || "XM"} — ${priceData.status}`,
+        strategyInfo: goldInfo,
+        decision: {
+          action: goldInfo.signal === "NO_TRADE" ? "NO_TRADE" : `GOLD ${goldInfo.signal}`,
+          risk: "<= 0.50%",
+          confidence: indicators?.rsi14 ? `RSI ${indicators.rsi14}` : "--",
+          veto,
+        },
+        cycle: {
+          action: goldInfo.signal,
+          signal: goldInfo.signal,
+          logs: [`[GOLD Strategy] : ${goldInfo.signal} — ${goldInfo.reason}`],
+        },
+      });
+
+      await ecrireRapportsAgents("XAUUSD", {
+        risk: { status: risque.approved ? "ok" : "veto", report: risque.reason },
+        data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}` },
+        news: { status: "idle", report: news.reason },
+        liquidity: { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: goldInfo.reason },
+        volume: { status: "ok", report: `VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc} (volumes XM)` },
+        strategie: { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: goldInfo.reason },
+      });
+
+      if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
+        await envoyerSignalValide({
+          source: "GOLD LIQUIDITY HUNTER",
+          symbol: "XAUUSD",
+          signal: goldInfo.signal,
+          price: goldInfo.entry,
+          sl: goldInfo.sl,
+          tp: goldInfo.tp,
+        });
+      }
+    } catch (err) {
+      patchRobot(ROBOT_OR, { error: err?.message || "Erreur GOLD" });
+    } finally {
+      busyRef.current.XAUUSD = false;
+      patchRobot(ROBOT_OR, { running: false });
+    }
+  }, [patchRobot, envoyerSignalValide, ecrireRapportsAgents, agentArrete, vetoRisque]);
+
+  // ---- Cycle du robot BTC (stratégie actuelle, inchangée) ----
+  const runBtcStrategy = useCallback(async (isAuto = false) => {
+    if (busyRef.current.BTCUSD) return;
+    if (controlsRef.current.btc_strategy_agent === false) {
+      patchRobot(ROBOT_BTC, {
+        strategyInfo: { signal: "NO_TRADE", reason: "Robot BTC arrêté" },
+      });
+      return;
+    }
+
+    busyRef.current.BTCUSD = true;
+    patchRobot(ROBOT_BTC, {
+      running: true,
+      error: "",
+      ...(isAuto ? { lastAutoRun: new Date() } : {}),
+    });
+
+    try {
+      const priceData = await fetchMarketPrice("BTCUSD");
+      if (priceData.status !== "LIVE" || !(priceData.price > 0)) {
+        patchRobot(ROBOT_BTC, {
+          strategyInfo: { signal: "NO_TRADE", reason: `Binance ${priceData.status} : pas de prix BTC réel, aucun repli sur un ancien prix` },
+          decision: { action: "NO_TRADE", risk: "<= 0.50%", confidence: "--", veto: true },
+        });
+        return;
+      }
+      const agentsRequisBtc = ["data_engine", "order_flow"];
+      const agentOffBtc = agentsRequisBtc.find((id) => agentArrete(id));
+      const newsBtc = agentArrete("news_intelligence")
+        ? { blocked: false, reason: "News Intelligence coupé par son interrupteur." }
+        : checkNews();
+      if (agentOffBtc || newsBtc.blocked) {
+        const raison = agentOffBtc ? `Agent ${agentOffBtc} coupé par son interrupteur` : newsBtc.reason;
+        patchRobot(ROBOT_BTC, {
+          strategyInfo: { signal: "NO_TRADE", reason: raison },
+          decision: { action: "NO_TRADE", risk: "<= 0.50%", confidence: "--", veto: true },
+        });
+        return;
+      }
+      const [candles1h, candlesM15, candlesM5] = await Promise.all([
+        fetchHistoricalData("BTCUSD", "1h", 300),
+        fetchHistoricalData("BTCUSD", "15m", 200),
+        fetchHistoricalData("BTCUSD", "5m", 200),
+      ]);
+
+      const btcInfo = analyzeBtcSignal({
+        candles1h, candlesM15, candlesM5,
+        price: priceData.price,
+      });
+
+      const risque = await vetoRisque();
+      const veto = !risque.approved || btcInfo.signal === "NO_TRADE";
+
+      patchRobot(ROBOT_BTC, {
+        dataSource: `${priceData.source || "Binance"} — ${priceData.status}`,
+        strategyInfo: btcInfo,
+        decision: {
+          action: `BTC ${btcInfo.signal}`,
+          risk: "<= 0.50%",
+          confidence: `RSI ${btcInfo.indicators?.rsi?.toFixed?.(1) ?? "--"}`,
+          veto,
+        },
+        cycle: {
+          action: btcInfo.signal,
+          signal: btcInfo.signal,
+          logs: [`[BTC Strategy] : ${btcInfo.signal} — ${btcInfo.reason}`],
+        },
+      });
+
+      await ecrireRapportsAgents("BTCUSD", {
+        risk: { status: risque.approved ? "ok" : "veto", report: risque.reason },
+        data: { status: "ok", report: `Binance ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}` },
+        news: { status: "idle", report: newsBtc.reason },
+        liquidity: { status: "idle", report: "Agent Or uniquement : ne lit pas le BTC." },
+        volume: { status: "idle", report: "Agent Or uniquement : ne lit pas le BTC." },
+        strategie: { status: btcInfo.signal === "NO_TRADE" ? "idle" : "ok", report: btcInfo.reason },
+      });
+
+      if (!veto && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
+        await envoyerSignalValide({
+          source: "BTC STRATEGY",
+          symbol: "BTCUSD",
+          signal: btcInfo.signal,
+          price: priceData.price,
+          sl: btcInfo.sl ?? null,
+          tp: btcInfo.tp ?? null,
+        });
+      }
+    } catch (err) {
+      patchRobot(ROBOT_BTC, { error: err?.message || "Erreur BTC" });
+    } finally {
+      busyRef.current.BTCUSD = false;
+      patchRobot(ROBOT_BTC, { running: false });
+    }
+  }, [patchRobot, envoyerSignalValide, ecrireRapportsAgents, agentArrete, vetoRisque]);
+
+  const runRobot = useCallback((symbol, isAuto = false) => {
+    if (symbol === ROBOT_OR) return runGoldStrategy(isAuto);
+    if (symbol === ROBOT_BTC) return runBtcStrategy(isAuto);
+  }, [runGoldStrategy, runBtcStrategy]);
+
+  // Deux minuteurs indépendants de 10 secondes, décalés de 5 secondes
+  // pour ne pas écrire dans Supabase au même instant. Aucun des deux
+  // ne dépend de l'écran affiché.
+  useEffect(() => {
+    const ivOr = setInterval(() => {
+      if (!autoRef.current.XAUUSD || isGoldMarketPaused()) return;
+      runGoldStrategy(true);
+    }, 10000);
+    let ivBtc = null;
+    const decalage = setTimeout(() => {
+      ivBtc = setInterval(() => {
+        if (!autoRef.current.BTCUSD) return;
+        runBtcStrategy(true);
+      }, 10000);
+    }, 5000);
+    return () => {
+      clearInterval(ivOr);
+      clearTimeout(decalage);
+      if (ivBtc) clearInterval(ivBtc);
+    };
+  }, [runGoldStrategy, runBtcStrategy]);
+
+  const value = {
+    robots,
+    goldPaused,
+    xmBalance,
+    agentControls,
+    chargerCapital,
+    toggleAgent,
+    setAuto,
+    couperPositions,
+    envoyerSignalValide,
+    runRobot,
+  };
+
+  return <RobotsContext.Provider value={value}>{children}</RobotsContext.Provider>;
+}

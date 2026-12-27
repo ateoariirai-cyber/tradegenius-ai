@@ -1,11 +1,123 @@
 "use client";
 
+// Signaux séparés par robot (séparation Or / BTC, 27 décembre 2026) :
+// une section Or (XAUUSD) et une section BTC (BTCUSD), chacune filtrée
+// par symbole, avec ses compteurs. Plus de liste mélangée.
+
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { supabase } from "../supabase";
+import { supabase } from "../../lib/supabase";
+
+const ROBOTS = [
+  { symbol: "XAUUSD", titre: "🥇 Signaux Or — XAUUSD", href: "/dashboard-ia/or", couleur: "#f7b731" },
+  { symbol: "BTCUSD", titre: "₿ Signaux BTC — BTCUSD", href: "/dashboard-ia/btc", couleur: "#f7931a" },
+];
+
+function CarteSignal({ signal }) {
+  const nomAgent =
+    signal.agents_ia?.nom_agent ||
+    signal.nom_agent ||
+    signal.strategy ||
+    (signal.agent_id ? `Agent ${signal.agent_id}` : "Agent IA");
+
+  const typeSignal =
+    signal.type_signal || signal.signal || signal.action || "SIGNAL";
+
+  const couleurType =
+    String(typeSignal).toUpperCase().includes("BUY")
+      ? "#00e6a8"
+      : String(typeSignal).toUpperCase().includes("SELL")
+      ? "#ff4d6d"
+      : "#5ee7ff";
+
+  return (
+    <div
+      style={{
+        background: "rgba(4, 15, 34, 0.9)",
+        border: "1px solid rgba(94,231,255,0.18)",
+        borderRadius: "10px",
+        padding: "12px 14px",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "8px",
+          marginBottom: "6px",
+        }}
+      >
+        <strong style={{ fontSize: "13px", color: "#dceeff" }}>{nomAgent}</strong>
+        <span
+          style={{
+            fontSize: "11px",
+            fontWeight: 800,
+            padding: "3px 8px",
+            borderRadius: "999px",
+            border: `1px solid ${couleurType}`,
+            color: couleurType,
+          }}
+        >
+          {signal.symbol ? `${signal.symbol} — ` : ""}{typeSignal}
+        </span>
+      </div>
+
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
+          gap: "8px",
+          fontSize: "11px",
+          color: "#9fc3e0",
+          marginTop: "6px",
+        }}
+      >
+        <div>
+          <span style={{ color: "#6f9cc4" }}>Entrée : </span>
+          <strong style={{ color: "#5ee7ff" }}>{signal.prix_entree ?? "—"}</strong>
+        </div>
+        <div>
+          <span style={{ color: "#6f9cc4" }}>Stop Loss : </span>
+          <strong style={{ color: "#ff8095" }}>{signal.stop_loss ?? "—"}</strong>
+        </div>
+        <div>
+          <span style={{ color: "#6f9cc4" }}>Take Profit : </span>
+          <strong style={{ color: "#00e6a8" }}>{signal.take_profit ?? "—"}</strong>
+        </div>
+      </div>
+
+      {signal.commentaire_ia && (
+        <div
+          style={{
+            marginTop: "8px",
+            fontSize: "11px",
+            color: "#9fc3e0",
+            background: "rgba(0, 12, 30, 0.55)",
+            borderRadius: "6px",
+            padding: "6px 8px",
+          }}
+        >
+          {signal.commentaire_ia}
+        </div>
+      )}
+
+      {signal.cree_le && (
+        <div style={{ marginTop: "6px", fontSize: "10px", color: "#6f9cc4" }}>
+          {new Date(signal.cree_le).toLocaleString("fr-FR")}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function DashboardPage() {
-  const [signaux, setSignaux] = useState([]);
+  const [signauxParRobot, setSignauxParRobot] = useState({ XAUUSD: [], BTCUSD: [] });
+  const [statsParRobot, setStatsParRobot] = useState({
+    XAUUSD: { total: null, buy: null, sell: null },
+    BTCUSD: { total: null, buy: null, sell: null },
+  });
   const [erreur, setErreur] = useState("");
   const [chargement, setChargement] = useState(true);
   const [utilisateur, setUtilisateur] = useState("ateoariirai");
@@ -15,24 +127,40 @@ export default function DashboardPage() {
     setErreur("");
 
     try {
-      // Table réelle dans Supabase : signaux_marche
-      const { data, error } = await supabase
-        .from("signaux_marche")
-        .select("*")
-        .order("cree_le", { ascending: false })
-        .limit(20);
+      const resultats = {};
+      const stats = {};
+      for (const { symbol } of ROBOTS) {
+        const { data, error } = await supabase
+          .from("signaux_marche")
+          .select("*")
+          .eq("symbol", symbol)
+          .order("cree_le", { ascending: false })
+          .limit(20);
+        if (error) throw error;
+        resultats[symbol] = data || [];
 
-      if (error) {
-        console.error("Erreur Supabase signaux_marche :", error.message);
-        setErreur(error.message);
-        setSignaux([]);
-      } else {
-        setSignaux(data || []);
+        const compter = async (typeSignal) => {
+          let q = supabase
+            .from("signaux_marche")
+            .select("id", { count: "exact", head: true })
+            .eq("symbol", symbol);
+          if (typeSignal) q = q.eq("type_signal", typeSignal);
+          const { count, error: err } = await q;
+          return err ? null : count;
+        };
+        const [total, buy, sell] = await Promise.all([
+          compter(null),
+          compter("BUY"),
+          compter("SELL"),
+        ]);
+        stats[symbol] = { total, buy, sell };
       }
+      setSignauxParRobot(resultats);
+      setStatsParRobot(stats);
     } catch (e) {
-      console.error("Erreur réseau Supabase :", e);
+      console.error("Erreur Supabase signaux_marche :", e?.message);
       setErreur(e?.message || "Erreur de connexion à Supabase");
-      setSignaux([]);
+      setSignauxParRobot({ XAUUSD: [], BTCUSD: [] });
     } finally {
       setChargement(false);
     }
@@ -70,7 +198,6 @@ export default function DashboardPage() {
       }}
     >
       <div style={{ maxWidth: "1100px", margin: "0 auto" }}>
-        {/* En-tête */}
         <div
           style={{
             display: "flex",
@@ -94,7 +221,7 @@ export default function DashboardPage() {
               Tableau de bord TradeGenius AI
             </h1>
             <p style={{ margin: "4px 0 0", fontSize: "12px", color: "#6f9cc4" }}>
-              Supervision des signaux générés par vos agents
+              Signaux séparés : robot Or d'un côté, robot BTC de l'autre
             </p>
           </div>
 
@@ -118,6 +245,34 @@ export default function DashboardPage() {
             </button>
 
             <Link
+              href="/dashboard-ia/or"
+              style={{
+                background: "linear-gradient(90deg, #b8860b, #f7b731)",
+                color: "#ffffff",
+                borderRadius: "8px",
+                padding: "8px 14px",
+                fontSize: "12px",
+                fontWeight: 700,
+                textDecoration: "none",
+              }}
+            >
+              🥇 Écran Or
+            </Link>
+            <Link
+              href="/dashboard-ia/btc"
+              style={{
+                background: "linear-gradient(90deg, #c46a00, #f7931a)",
+                color: "#ffffff",
+                borderRadius: "8px",
+                padding: "8px 14px",
+                fontSize: "12px",
+                fontWeight: 700,
+                textDecoration: "none",
+              }}
+            >
+              ₿ Écran BTC
+            </Link>
+            <Link
               href="/dashboard-ia"
               style={{
                 background: "linear-gradient(90deg, #00d4ff, #7b2ff7)",
@@ -130,12 +285,11 @@ export default function DashboardPage() {
                 boxShadow: "0 0 16px rgba(94,231,255,0.45)",
               }}
             >
-              🚀 Ouvrir Dashboard IA
+              🚀 Dashboard IA commun
             </Link>
           </div>
         </div>
 
-        {/* Message d'erreur */}
         {erreur && (
           <div
             style={{
@@ -153,176 +307,73 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Section Derniers signaux générés */}
-        <section
-          style={{
-            background: "rgba(3, 12, 28, 0.78)",
-            border: "1px solid rgba(94, 231, 255, 0.22)",
-            borderRadius: "14px",
-            padding: "18px",
-            marginBottom: "18px",
-            boxShadow: "0 0 24px rgba(94,231,255,0.08) inset",
-          }}
-        >
-          <h2
-            style={{
-              margin: "0 0 14px",
-              fontSize: "15px",
-              fontWeight: 800,
-              color: "#00e6a8",
-            }}
-          >
-            📡 Derniers signaux générés
-          </h2>
-
-          {chargement ? (
-            <div
+        {ROBOTS.map((robot) => {
+          const signaux = signauxParRobot[robot.symbol] || [];
+          const stats = statsParRobot[robot.symbol];
+          return (
+            <section
+              key={robot.symbol}
               style={{
-                textAlign: "center",
-                padding: "34px 10px",
-                color: "#9fc3e0",
-                fontSize: "13px",
+                background: "rgba(3, 12, 28, 0.78)",
+                border: `1px solid ${robot.couleur}`,
+                borderRadius: "14px",
+                padding: "18px",
+                marginBottom: "18px",
+                boxShadow: "0 0 24px rgba(94,231,255,0.08) inset",
               }}
             >
-              Chargement des signaux depuis Supabase...
-            </div>
-          ) : signaux.length === 0 ? (
-            <div
-              style={{
-                textAlign: "center",
-                padding: "34px 10px",
-                border: "1px dashed rgba(94,231,255,0.2)",
-                borderRadius: "10px",
-              }}
-            >
-              <div style={{ fontSize: "26px", marginBottom: "8px" }}>📬</div>
-              <div style={{ fontSize: "14px", fontWeight: 700, color: "#dceeff" }}>
-                Aucun signal pour l'instant
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "8px",
+                  marginBottom: "14px",
+                }}
+              >
+                <h2 style={{ margin: 0, fontSize: "15px", fontWeight: 800, color: robot.couleur }}>
+                  {robot.titre}
+                </h2>
+                <span style={{ fontSize: "11px", color: "#9fc3e0" }}>
+                  Total : <strong style={{ color: "#5ee7ff" }}>{stats.total ?? "--"}</strong>
+                  {" — "}BUY : <strong style={{ color: "#00e6a8" }}>{stats.buy ?? "--"}</strong>
+                  {" — "}SELL : <strong style={{ color: "#ff4d6d" }}>{stats.sell ?? "--"}</strong>
+                </span>
               </div>
-              <div style={{ fontSize: "12px", color: "#6f9cc4", marginTop: "4px" }}>
-                Les signaux apparaîtront ici une fois générés par les agents
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: "grid", gap: "10px" }}>
-              {signaux.map((signal) => {
-                const nomAgent =
-                  signal.agents_ia?.nom_agent ||
-                  signal.nom_agent ||
-                  (signal.agent_id ? `Agent ${signal.agent_id}` : "Agent IA");
 
-                const typeSignal =
-                  signal.type_signal || signal.signal || signal.action || "SIGNAL";
-
-                const couleurType =
-                  String(typeSignal).toUpperCase().includes("BUY")
-                    ? "#00e6a8"
-                    : String(typeSignal).toUpperCase().includes("SELL")
-                    ? "#ff4d6d"
-                    : "#5ee7ff";
-
-                return (
-                  <div
-                    key={signal.id || `${nomAgent}-${signal.cree_le}`}
-                    style={{
-                      background: "rgba(4, 15, 34, 0.9)",
-                      border: "1px solid rgba(94,231,255,0.18)",
-                      borderRadius: "10px",
-                      padding: "12px 14px",
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        flexWrap: "wrap",
-                        gap: "8px",
-                        marginBottom: "6px",
-                      }}
-                    >
-                      <strong style={{ fontSize: "13px", color: "#dceeff" }}>
-                        {nomAgent}
-                      </strong>
-
-                      <span
-                        style={{
-                          fontSize: "11px",
-                          fontWeight: 800,
-                          padding: "3px 8px",
-                          borderRadius: "999px",
-                          border: `1px solid ${couleurType}`,
-                          color: couleurType,
-                        }}
-                      >
-                        {typeSignal}
-                      </span>
-                    </div>
-
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
-                        gap: "8px",
-                        fontSize: "11px",
-                        color: "#9fc3e0",
-                        marginTop: "6px",
-                      }}
-                    >
-                      <div>
-                        <span style={{ color: "#6f9cc4" }}>Entrée : </span>
-                        <strong style={{ color: "#5ee7ff" }}>
-                          {signal.prix_entree ?? "—"}
-                        </strong>
-                      </div>
-                      <div>
-                        <span style={{ color: "#6f9cc4" }}>Stop Loss : </span>
-                        <strong style={{ color: "#ff8095" }}>
-                          {signal.stop_loss ?? "—"}
-                        </strong>
-                      </div>
-                      <div>
-                        <span style={{ color: "#6f9cc4" }}>Take Profit : </span>
-                        <strong style={{ color: "#00e6a8" }}>
-                          {signal.take_profit ?? "—"}
-                        </strong>
-                      </div>
-                    </div>
-
-                    {signal.commentaire_ia && (
-                      <div
-                        style={{
-                          marginTop: "8px",
-                          fontSize: "11px",
-                          color: "#9fc3e0",
-                          background: "rgba(0, 12, 30, 0.55)",
-                          borderRadius: "6px",
-                          padding: "6px 8px",
-                        }}
-                      >
-                        {signal.commentaire_ia}
-                      </div>
-                    )}
-
-                    {signal.cree_le && (
-                      <div
-                        style={{
-                          marginTop: "6px",
-                          fontSize: "10px",
-                          color: "#6f9cc4",
-                        }}
-                      >
-                        {new Date(signal.cree_le).toLocaleString("fr-FR")}
-                      </div>
-                    )}
+              {chargement ? (
+                <div style={{ textAlign: "center", padding: "34px 10px", color: "#9fc3e0", fontSize: "13px" }}>
+                  Chargement des signaux {robot.symbol} depuis Supabase...
+                </div>
+              ) : signaux.length === 0 ? (
+                <div
+                  style={{
+                    textAlign: "center",
+                    padding: "34px 10px",
+                    border: "1px dashed rgba(94,231,255,0.2)",
+                    borderRadius: "10px",
+                  }}
+                >
+                  <div style={{ fontSize: "26px", marginBottom: "8px" }}>📬</div>
+                  <div style={{ fontSize: "14px", fontWeight: 700, color: "#dceeff" }}>
+                    Aucun signal {robot.symbol} pour l'instant
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                  <div style={{ fontSize: "12px", color: "#6f9cc4", marginTop: "4px" }}>
+                    Les signaux de ce robot apparaîtront ici, séparés de l'autre robot.
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: "grid", gap: "10px" }}>
+                  {signaux.map((signal) => (
+                    <CarteSignal key={signal.id || `${robot.symbol}-${signal.cree_le}`} signal={signal} />
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        })}
 
-        {/* 3 cartes du bas */}
         <section
           style={{
             display: "grid",
@@ -359,16 +410,9 @@ export default function DashboardPage() {
               padding: "14px 16px",
             }}
           >
-            <div style={{ fontSize: "11px", color: "#6f9cc4" }}>Signaux visibles</div>
-            <div
-              style={{
-                marginTop: "6px",
-                fontSize: "14px",
-                fontWeight: 800,
-                color: "#5ee7ff",
-              }}
-            >
-              {signaux.length}
+            <div style={{ fontSize: "11px", color: "#6f9cc4" }}>Signaux Or visibles</div>
+            <div style={{ marginTop: "6px", fontSize: "14px", fontWeight: 800, color: "#f7b731" }}>
+              {signauxParRobot.XAUUSD.length}
             </div>
           </div>
 
@@ -380,17 +424,22 @@ export default function DashboardPage() {
               padding: "14px 16px",
             }}
           >
-            <div style={{ fontSize: "11px", color: "#6f9cc4" }}>
-              Connecté en tant que
+            <div style={{ fontSize: "11px", color: "#6f9cc4" }}>Signaux BTC visibles</div>
+            <div style={{ marginTop: "6px", fontSize: "14px", fontWeight: 800, color: "#f7931a" }}>
+              {signauxParRobot.BTCUSD.length}
             </div>
-            <div
-              style={{
-                marginTop: "6px",
-                fontSize: "14px",
-                fontWeight: 800,
-                color: "#dceeff",
-              }}
-            >
+          </div>
+
+          <div
+            style={{
+              background: "rgba(3, 12, 28, 0.78)",
+              border: "1px solid rgba(94, 231, 255, 0.2)",
+              borderRadius: "12px",
+              padding: "14px 16px",
+            }}
+          >
+            <div style={{ fontSize: "11px", color: "#6f9cc4" }}>Connecté en tant que</div>
+            <div style={{ marginTop: "6px", fontSize: "14px", fontWeight: 800, color: "#dceeff" }}>
               {utilisateur}
             </div>
           </div>

@@ -1,4 +1,4 @@
-'use client';export const dynamic = "force-dynamic";
+'use client';
 import { useState } from 'react';
 import { orchestrateTradingCycle } from '../../lib/agents-engine';
 import { calculateRiskAndLots } from '../../lib/risk-engine';
@@ -31,7 +31,7 @@ export default function TestPage() {
     }
 
     // 2. Indicators Engine
-    const historicalData = fetchHistoricalData('BTCUSD', '1h', 200);
+    const historicalData = await fetchHistoricalData('BTCUSD', '1h', 200);
     const indicatorResults = calculateAllIndicators(historicalData);
 
     // 3. Agents Engine (on lui donne les données + les indicateurs)

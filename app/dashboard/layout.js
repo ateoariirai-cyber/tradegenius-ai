@@ -17,7 +17,7 @@ export default function DashboardLayout({ children }) {
       if (!actif) return;
 
       if (error || !data.session) {
-        router.replace("/connexion");
+        router.replace("/");
         return;
       }
 
@@ -30,7 +30,7 @@ export default function DashboardLayout({ children }) {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT" || !session) {
-        router.replace("/connexion");
+        router.replace("/");
       }
     });
 

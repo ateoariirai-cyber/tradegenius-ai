@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef } from "react";
 import { createChart } from "lightweight-charts";
-import { supabase } from "../supabase";
+import { supabase } from "../../lib/supabase";
 
 export default function RealTimeChart({ symbol = "XAUUSD", timeframe = "1m", height = 300 }) {
   const chartRef = useRef(null);
@@ -33,29 +33,84 @@ export default function RealTimeChart({ symbol = "XAUUSD", timeframe = "1m", hei
       wickDownColor: "#ff5f6d",
     });
 
+    let premierChargement = true;
     const chargerBougies = async () => {
+      // Séparation Or / BTC : le graphique BTC lit Binance, la même
+      // source que le moteur BTC (avant, il cherchait des bougies BTC
+      // dans xm_candles et pouvait rester vide). L'Or reste sur XM.
+      if (symbol === "BTCUSD") {
+        try {
+          const res = await fetch(
+            `https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${timeframe}&limit=200`
+          );
+          if (!res.ok) return;
+          const klines = await res.json();
+          const parTemps = new Map();
+          for (const k of klines) {
+            const time = Math.floor(Number(k[0]) / 1000);
+            if (!Number.isFinite(time) || parTemps.has(time)) continue;
+            parTemps.set(time, {
+              time,
+              open: Number(k[1]),
+              high: Number(k[2]),
+              low: Number(k[3]),
+              close: Number(k[4]),
+            });
+          }
+          const candles = [...parTemps.values()].sort((a, b) => a.time - b.time);
+          if (candles.length > 0) {
+            candlestickSeries.setData(candles);
+            if (premierChargement) {
+              chart.timeScale().fitContent();
+              premierChargement = false;
+            }
+          }
+        } catch (_) {}
+        return;
+      }
+
+      // Les 200 bougies les plus récentes : ordre décroissant + limit,
+      // puis on remet en ordre croissant pour le graphique.
       const { data } = await supabase
         .from("xm_candles")
         .select("time,open,high,low,close,volume")
         .eq("symbol", symbol)
         .eq("timeframe", timeframe)
-        .order("time", { ascending: true })
+        .order("time", { ascending: false })
         .limit(200);
 
       if (data && data.length > 0) {
-        const candles = data.map((c) => ({
-          time: Math.floor(new Date(c.time).getTime() / 1000),
-          open: Number(c.open),
-          high: Number(c.high),
-          low: Number(c.low),
-          close: Number(c.close),
-        }));
+        // lightweight-charts exige des temps strictement croissants :
+        // on dédoublonne par timestamp, puis on trie en croissant.
+        const parTemps = new Map();
+        for (const c of data) {
+          const time = Math.floor(new Date(c.time).getTime() / 1000);
+          if (!Number.isFinite(time) || parTemps.has(time)) continue;
+          parTemps.set(time, {
+            time,
+            open: Number(c.open),
+            high: Number(c.high),
+            low: Number(c.low),
+            close: Number(c.close),
+          });
+        }
+        const candles = [...parTemps.values()].sort((a, b) => a.time - b.time);
         candlestickSeries.setData(candles);
         chart.timeScale().fitContent();
       }
     };
 
     chargerBougies();
+
+    // BTC : pas de canal Supabase, on rafraîchit les bougies Binance
+    // toutes les 10 secondes. Or : temps réel via xm_candles.
+    if (symbol === "BTCUSD") {
+      const iv = setInterval(chargerBougies, 10000);
+      return () => {
+        clearInterval(iv);
+        chart.remove();
+      };
+    }
 
     const channel = supabase
       .channel(`xm_candles_chart_${symbol}_${timeframe}`)

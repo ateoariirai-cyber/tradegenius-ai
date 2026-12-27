@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { supabase } from "../supabase";
+import { supabase } from "../../lib/supabase";
 
 const AGENTS_META = [
   { id: "risk_guardian", step: "0️⃣", name: "Risk Guardian", role: "Veto absolu" },
@@ -15,29 +15,42 @@ const AGENTS_META = [
   { id: "sniper_entry", step: "7️⃣", name: "Sniper Entry", role: "Validation finale" },
 ];
 
-export default function AgentsReport() {
+// Rapports filtrés par robot : chaque écran ne voit que les rapports
+// de son symbole, un rapport BTC n'écrase plus celui de l'Or.
+export default function AgentsReport({ symbol }) {
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const charger = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
+    let requete = supabase
       .from("agent_reports")
       .select("*")
       .order("cree_le", { ascending: false })
       .limit(100);
+    if (symbol) requete = requete.eq("symbol", symbol);
+    const { data, error } = await requete;
     if (!error) setReports(data || []);
     setLoading(false);
-  }, []);
+  }, [symbol]);
 
   useEffect(() => {
     charger();
     const ch = supabase
-      .channel("agent_reports_rt")
-      .on("postgres_changes", { event: "*", schema: "public", table: "agent_reports" }, charger)
+      .channel(`agent_reports_rt_${symbol || "tous"}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "agent_reports",
+          ...(symbol ? { filter: `symbol=eq.${symbol}` } : {}),
+        },
+        charger
+      )
       .subscribe();
     return () => { supabase.removeChannel(ch); };
-  }, [charger]);
+  }, [charger, symbol]);
 
   const lastByAgent = {};
   for (const r of reports) {
@@ -47,7 +60,7 @@ export default function AgentsReport() {
   return (
     <section className="dia-panel" style={{ marginBottom: 12, borderColor: "rgba(94,231,255,0.45)" }}>
       <div className="dia-panel-header">
-        <span className="dia-panel-title">📋 Rapport des 9 Agents</span>
+        <span className="dia-panel-title">📋 Rapport des 9 Agents{symbol ? ` — ${symbol}` : ""}</span>
         <button type="button" className="dia-btn-agent" onClick={charger}>
           🔄 Rafraîchir
         </button>

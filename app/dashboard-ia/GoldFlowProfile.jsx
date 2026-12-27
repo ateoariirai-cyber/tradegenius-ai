@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { supabase } from "../supabase";
+import { supabase } from "../../lib/supabase";
 
 export default function GoldFlowProfile({ symbol = "XAUUSD" }) {
   const [candles, setCandles] = useState([]);
