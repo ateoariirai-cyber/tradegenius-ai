@@ -65,6 +65,9 @@ export function isGoldMarketPaused(date = new Date()) {
   if (day === "Fri" && minutes >= 16 * 60) return true;
   if (day === "Sat") return true;
   if (day === "Sun" && minutes < 18 * 60 + 5) return true;
+  // Pause quotidienne de l'Or (lun.–jeu.) : 16h55–18h05 heure de New York,
+  // soit 11h55–13h05 à Tahiti en hiver. Elle suit aussi l'heure d'été US.
+  if (["Mon", "Tue", "Wed", "Thu"].includes(day) && minutes >= 16 * 60 + 55 && minutes < 18 * 60 + 5) return true;
   return false;
 }
 
