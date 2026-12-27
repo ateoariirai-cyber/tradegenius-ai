@@ -45,16 +45,25 @@ export const ROBOT_SWITCH = {
   BTCUSD: "btc_strategy_agent",
 };
 
-// ---------- Pause Or : vendredi 11h00 Tahiti (UTC-10) -> dimanche 14h00 locale ----------
+// ---------- Pause Or : suit l'ouverture réelle du marché ----------
+// Fermé du vendredi 17h00 (heure de New York) au dimanche 18h05 (heure de
+// New York), soit 13h05 à Tahiti en hiver et 12h05 en été (heure d'été US).
+// L'heure de New York est lue avec le fuseau IANA, donc l'heure d'été est
+// gérée automatiquement, sans changer le code deux fois par an.
 export function isGoldMarketPaused(date = new Date()) {
-  const utcMs = date.getTime() + date.getTimezoneOffset() * 60000;
-  const tahiti = new Date(utcMs - 10 * 3600000);
-  const day = tahiti.getDay(); // 0=Dim, 5=Ven, 6=Sam
-  const hour = tahiti.getHours();
-  const min = tahiti.getMinutes();
-  if (day === 5 && (hour > 11 || (hour === 11 && min >= 0))) return true;
-  if (day === 6) return true;
-  if (day === 0 && hour < 14) return true;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const get = (type) => parts.find((p) => p.type === type)?.value;
+  const day = get("weekday"); // Fri, Sat, Sun...
+  const minutes = Number(get("hour")) * 60 + Number(get("minute"));
+  if (day === "Fri" && minutes >= 17 * 60) return true;
+  if (day === "Sat") return true;
+  if (day === "Sun" && minutes < 18 * 60 + 5) return true;
   return false;
 }
 
