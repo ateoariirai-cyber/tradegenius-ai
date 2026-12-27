@@ -46,8 +46,9 @@ export const ROBOT_SWITCH = {
 };
 
 // ---------- Pause Or : suit l'ouverture réelle du marché ----------
-// Fermé du vendredi 17h00 (heure de New York) au dimanche 18h05 (heure de
-// New York), soit 13h05 à Tahiti en hiver et 12h05 en été (heure d'été US).
+// Fermé du vendredi 16h00 (heure de New York, soit 11h00 à Tahiti en hiver)
+// au dimanche 18h05 (heure de New York), soit 13h05 à Tahiti en hiver et
+// 12h05 en été (heure d'été US).
 // L'heure de New York est lue avec le fuseau IANA, donc l'heure d'été est
 // gérée automatiquement, sans changer le code deux fois par an.
 export function isGoldMarketPaused(date = new Date()) {
@@ -61,7 +62,7 @@ export function isGoldMarketPaused(date = new Date()) {
   const get = (type) => parts.find((p) => p.type === type)?.value;
   const day = get("weekday"); // Fri, Sat, Sun...
   const minutes = Number(get("hour")) * 60 + Number(get("minute"));
-  if (day === "Fri" && minutes >= 17 * 60) return true;
+  if (day === "Fri" && minutes >= 16 * 60) return true;
   if (day === "Sat") return true;
   if (day === "Sun" && minutes < 18 * 60 + 5) return true;
   return false;
