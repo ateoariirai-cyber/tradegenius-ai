@@ -57,24 +57,30 @@ async function chargerOrderFlowOr(symbol) {
     .eq("timeframe", "5m")
     .lte("time", limiteFuture)
     .order("time", { ascending: false })
-    .limit(100);
+    // 288 bougies M5 = 24 h d'historique, pour que les flèches ◀ ▶
+    // puissent vraiment décaler la fenêtre dans le passé (avant :
+    // 100 bougies, décalage vite bloqué, flèches « sans effet »).
+    .limit(288);
   if (error) throw new Error(`Supabase xm_candles : ${error.message}`);
   const candles = (data || []).slice().reverse();
   const flux = analyserOrderFlowProfile(candles);
   if (!flux.ok) throw new Error(flux.raison || "Order flow Or indisponible");
+  // Profil/POC/biais inchangés : calculés sur les 100 dernières bougies
+  // comme avant ; seul l'historique affiché du graphique s'allonge.
+  const fluxRecent = analyserOrderFlowProfile(candles.slice(-100));
   return {
     ok: true,
     estime: true,
     source: "XM via Supabase — estimé (tick volume, pas de vrai delta)",
     candles: flux.serie,
-    profile: flux.profile,
-    poc: flux.poc,
-    vaHigh: flux.vaHigh,
-    vaLow: flux.vaLow,
+    profile: fluxRecent.profile,
+    poc: fluxRecent.poc,
+    vaHigh: fluxRecent.vaHigh,
+    vaLow: fluxRecent.vaLow,
     footprint: flux.footprintEstime,
     bigTrades: null, // XM ne donne pas les trades : rien d'inventé
     heatmap: null, // XM ne donne pas le carnet d'ordres
-    biais: flux.biais,
+    biais: fluxRecent.biais,
     fetchedAt: Date.now(),
   };
 }
@@ -98,10 +104,20 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
     }));
   }, []);
   const decaler = useCallback((pas) => {
-    setVue((v) => ({
-      ...v,
-      decalage: Math.min(Math.max(v.decalage + pas, 0), Math.max(totalRef.current - v.nb, 0)),
-    }));
+    setVue((v) => {
+      const total = totalRef.current;
+      // Si la fenêtre montre déjà tout l'historique (zoom arrière max),
+      // l'ancien code bornait le décalage à 0 : les flèches semblaient
+      // mortes. On resserre alors la fenêtre pour pouvoir décaler.
+      if (pas > 0 && v.nb >= total && total > 30) {
+        const nb = Math.max(total - pas, 30);
+        return { nb, decalage: Math.min(pas, total - nb) };
+      }
+      return {
+        ...v,
+        decalage: Math.min(Math.max(v.decalage + pas, 0), Math.max(total - v.nb, 0)),
+      };
+    });
   }, []);
   const resetVue = useCallback(() => setVue({ nb: 60, decalage: 0 }), []);
 
@@ -167,8 +183,11 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const nbVisible = Math.min(vue.nb, toutes.length);
   const decalage = Math.min(vue.decalage, Math.max(toutes.length - nbVisible, 0));
   const finFenetre = toutes.length - decalage;
-  const candles = toutes.slice(finFenetre - nbVisible, finFenetre);
+  const debutFenetre = finFenetre - nbVisible;
+  const candles = toutes.slice(debutFenetre, finFenetre);
   const enDirect = decalage === 0;
+  const decalageMax = Math.max(toutes.length - nbVisible, 0);
+  const pasFleche = Math.max(Math.round(nbVisible / 3), 5);
   const W = 920, H = 720; // graphique allongé en hauteur (demande d'Ariirai, 2026-12-28)
   const x0 = 8, x1 = 676; // zone bougies
   const axeX = 684; // échelle de prix (chiffres à côté du graphique)
@@ -222,16 +241,41 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
     if (!(plage > 0) || !(c.volume > 0) || c.delta == null) return [];
     const ratioDelta = c.delta / c.volume;
     const forceVolume = c.volume / Math.max(volMedian, 1e-9);
-    if (forceVolume < 1.3 || Math.abs(ratioDelta) < 0.25) return [];
+    // Seuils assouplis le 2026-12-28 : les anciens (volume ≥ 1,3×,
+    // |delta| ≥ 0,25, mèche ≥ 35 %) ne laissaient presque jamais de
+    // bulle visible, Ariirai ne les voyait pas.
+    if (forceVolume < 1.15 || Math.abs(ratioDelta) < 0.2) return [];
     const mecheHaute = c.high - Math.max(c.open, c.close);
     const mecheBasse = Math.min(c.open, c.close) - c.low;
     const progression = (c.close - c.open) / plage;
     const intensite = Math.min(Math.abs(ratioDelta) * forceVolume, 3);
-    if (ratioDelta > 0 && mecheHaute >= 0.35 * plage && progression <= 0.3) {
+    if (ratioDelta > 0 && mecheHaute >= 0.3 * plage && progression <= 0.3) {
       return [{ i, type: "haut", prix: c.high, intensite }];
     }
-    if (ratioDelta < 0 && mecheBasse >= 0.35 * plage && progression >= -0.3) {
+    if (ratioDelta < 0 && mecheBasse >= 0.3 * plage && progression >= -0.3) {
       return [{ i, type: "bas", prix: c.low, intensite }];
+    }
+    return [];
+  });
+  // Sweep de liquidité (affichage seulement) : la mèche dépasse le
+  // plus haut (ou plus bas) des 20 bougies précédentes — là où les
+  // stops s'accumulent — puis la bougie clôture de retour dans le
+  // range. Bulle jaune au-dessus de la mèche pour un sweep haut,
+  // en dessous pour un sweep bas. Calculé sur tout l'historique
+  // chargé, affiché sur la fenêtre visible.
+  const sweeps = candles.flatMap((c, i) => {
+    const gi = debutFenetre + i;
+    const precedentes = toutes.slice(Math.max(0, gi - 20), gi);
+    if (precedentes.length < 10) return [];
+    const hautRecent = Math.max(...precedentes.map((p) => p.high));
+    const basRecent = Math.min(...precedentes.map((p) => p.low));
+    const plage = c.high - c.low;
+    if (!(plage > 0)) return [];
+    if (c.high > hautRecent && c.close < hautRecent) {
+      return [{ i, type: "haut", prix: c.high, depassement: (c.high - hautRecent) / plage }];
+    }
+    if (c.low < basRecent && c.close > basRecent) {
+      return [{ i, type: "bas", prix: c.low, depassement: (basRecent - c.low) / plage }];
     }
     return [];
   });
@@ -279,20 +323,24 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
       <div className="dia-of-controls">
         <button type="button" onClick={() => zoomer(0.75)} title="Agrandir (zoom +)">＋ Zoom</button>
         <button type="button" onClick={() => zoomer(1.33)} title="Réduire (zoom −)">－ Zoom</button>
-        <button type="button" onClick={() => decaler(Math.max(Math.round(nbVisible / 4), 1))} title="Décaler vers le passé">◀</button>
-        <button type="button" onClick={() => decaler(-Math.max(Math.round(nbVisible / 4), 1))} title="Décaler vers le présent">▶</button>
+        <button type="button" onClick={() => decaler(pasFleche)} disabled={decalage >= decalageMax && nbVisible <= 30}
+          title="Décaler vers le passé">◀ Passé</button>
+        <button type="button" onClick={() => decaler(-pasFleche)} disabled={enDirect}
+          title="Décaler vers le présent">Présent ▶</button>
         <button type="button" onClick={resetVue} className={enDirect ? "" : "dia-of-reset-actif"} title="Revenir à la vue normale en direct">
           ⟲ Direct
         </button>
         <span className="dia-of-vue-info">
           {enDirect
-            ? `${nbVisible} bougies · en direct · molette = zoom, glisser = décaler`
-            : `⚠️ Vue décalée dans le passé (${decalage} bougies) — pas en direct, cliquez ⟲ Direct`}
+            ? `${nbVisible} bougies · en direct · ◀ = passé, molette = zoom, glisser = décaler`
+            : `⚠️ Vue décalée : ${fmtHeure(candles[0]?.time)} → ${fmtHeure(derniere?.time)} (Polynésie)${decalage >= decalageMax ? " · début de l'historique chargé (24 h)" : ""} — pas en direct, cliquez ⟲ Direct`}
         </span>
       </div>
       <div className="dia-of-vue-info" style={{ marginBottom: 8 }}>
-        🫧 Bulles = absorption ({estOr ? "estimée — XM" : "réelle — Binance"}) : au-dessus de la mèche = absorption du haut
-        (achats absorbés), en dessous = absorption du bas (ventes absorbées), taille = intensité.
+        🫧 Bulles rouges/vertes = absorption ({estOr ? "estimée — XM" : "réelle — Binance"}) : au-dessus de la mèche =
+        absorption du haut (achats absorbés), en dessous = absorption du bas (ventes absorbées), taille = intensité.
+        🟡 Bulles jaunes SH/SB = sweep de liquidité : la mèche a dépassé le plus haut/bas des 20 bougies précédentes
+        puis le prix est revenu dans le range (SH au-dessus, SB en dessous).
         Lignes pointillées cyan = liquidité (plus haut / plus bas récents), orange = POC.
         Affichage seulement, pas un signal de trade.
       </div>
@@ -389,22 +437,46 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         {/* Bulles d'absorption au-dessus / en dessous des mèches */}
         {absorptions.map((a) => {
           const cx = x0 + a.i * pasX + pasX / 2;
-          const r = 7 + a.intensite * 3.5;
+          const r = 10 + a.intensite * 4;
           const cy = a.type === "haut"
             ? Math.max(yPrix(a.prix) - r - 4, yPrix0 + r)
             : Math.min(yPrix(a.prix) + r + 4, yPrix1 - r);
           const couleur = a.type === "haut" ? "#ff4d6d" : "#22ff88";
           return (
             <g key={`abs-${a.type}-${a.i}`}>
-              <circle cx={cx} cy={cy} r={r} fill={couleur} fillOpacity="0.28"
-                stroke={couleur} strokeWidth="1.6" />
-              <text x={cx} y={cy + 3.5} textAnchor="middle" fill="#ffffff"
-                fontSize="9" fontWeight="800">
+              <circle cx={cx} cy={cy} r={r} fill={couleur} fillOpacity="0.45"
+                stroke={couleur} strokeWidth="2.2" />
+              <text x={cx} y={cy + 4} textAnchor="middle" fill="#ffffff"
+                fontSize="11" fontWeight="800">
                 {a.type === "haut" ? "AH" : "AB"}
               </text>
-              <text x={cx} y={a.type === "haut" ? cy - r - 3 : cy + r + 11}
-                textAnchor="middle" fill={couleur} fontSize="9" fontWeight="700">
+              <text x={cx} y={a.type === "haut" ? cy - r - 3 : cy + r + 12}
+                textAnchor="middle" fill={couleur} fontSize="10" fontWeight="700">
                 {a.type === "haut" ? "Absorption haut" : "Absorption bas"}
+              </text>
+            </g>
+          );
+        })}
+        {/* Bulles de sweep de liquidité, au-dessus / en dessous des mèches */}
+        {sweeps.map((s) => {
+          const cx = x0 + s.i * pasX + pasX / 2;
+          const r = 11 + Math.min(s.depassement, 1) * 6;
+          // Décalées plus loin que les bulles d'absorption pour ne pas
+          // se recouvrir quand les deux tombent sur la même bougie.
+          const cy = s.type === "haut"
+            ? Math.max(yPrix(s.prix) - r - 26, yPrix0 + r)
+            : Math.min(yPrix(s.prix) + r + 26, yPrix1 - r);
+          return (
+            <g key={`sweep-${s.type}-${s.i}`}>
+              <circle cx={cx} cy={cy} r={r} fill="#ffd166" fillOpacity="0.5"
+                stroke="#ffd166" strokeWidth="2.4" />
+              <text x={cx} y={cy + 4} textAnchor="middle" fill="#1a1200"
+                fontSize="11" fontWeight="800">
+                {s.type === "haut" ? "SH" : "SB"}
+              </text>
+              <text x={cx} y={s.type === "haut" ? cy - r - 4 : cy + r + 13}
+                textAnchor="middle" fill="#ffd166" fontSize="11" fontWeight="800">
+                {s.type === "haut" ? "Sweep haut" : "Sweep bas"}
               </text>
             </g>
           );
