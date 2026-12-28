@@ -71,11 +71,16 @@ export default function RealTimeChart({ symbol = "XAUUSD", timeframe = "1m", hei
 
       // Les 200 bougies les plus récentes : ordre décroissant + limit,
       // puis on remet en ordre croissant pour le graphique.
+      // Ignorer les bougies datées dans le futur (ancien pont à
+      // l'heure serveur XM), sinon le graphique se termine 2 h
+      // dans le futur avec des bougies périmées.
+      const limiteFuture = new Date(Date.now() + 60000).toISOString();
       const { data } = await supabase
         .from("xm_candles")
         .select("time,open,high,low,close,volume")
         .eq("symbol", symbol)
         .eq("timeframe", timeframe)
+        .lte("time", limiteFuture)
         .order("time", { ascending: false })
         .limit(200);
 
@@ -120,6 +125,8 @@ export default function RealTimeChart({ symbol = "XAUUSD", timeframe = "1m", hei
         (payload) => {
           const c = payload.new;
           if (c.timeframe !== timeframe) return;
+          // Bougie du futur (ancien pont) : ne pas la dessiner.
+          if (new Date(c.time).getTime() > Date.now() + 60000) return;
           candlestickSeries.update({
             time: Math.floor(new Date(c.time).getTime() / 1000),
             open: Number(c.open),

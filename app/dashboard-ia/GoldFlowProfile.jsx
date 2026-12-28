@@ -8,11 +8,16 @@ export default function GoldFlowProfile({ symbol = "XAUUSD" }) {
   const [candles, setCandles] = useState([]);
 
   const charger = useCallback(async () => {
+    // Ignorer les bougies datées dans le futur (ancien pont à
+    // l'heure serveur XM) : sinon le panneau analyse le passé
+    // décalé au lieu des bougies réelles du pont corrigé.
+    const limiteFuture = new Date(Date.now() + 60000).toISOString();
     const { data } = await supabase
       .from("xm_candles")
       .select("time,open,high,low,close,volume")
       .eq("symbol", symbol)
       .eq("timeframe", "5m")
+      .lte("time", limiteFuture)
       .order("time", { ascending: false })
       .limit(100);
     if (data) setCandles(data.reverse());
