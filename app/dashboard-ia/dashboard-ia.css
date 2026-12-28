@@ -203,21 +203,6 @@
 }
 
 /* ================= COLONNE GAUCHE ================= */
-.dia-radar-wrap {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 4px 0;
-}
-
-.dia-radar-svg {
-  width: 100%;
-  max-width: 170px;
-  height: 160px;
-  display: block;
-  filter: drop-shadow(0 0 14px rgba(0, 198, 255, 0.5));
-}
-
 .dia-bars {
   display: flex;
   align-items: flex-end;
@@ -414,6 +399,9 @@
 /* ===== Order Flow (capture « 5 ORDERFLOW TOOLS ») ===== */
 .dia-of-panel { background: #000; margin-bottom: 12px; width: 100%; max-width: none; }
 .dia-of-svg { width: 100%; height: auto; display: block; background: #000; border-radius: 8px; }
+/* Plein écran : le graphique profite de toute la hauteur disponible */
+.dia-root:fullscreen { overflow-y: auto; }
+.dia-root:fullscreen .dia-of-svg { max-height: calc(100vh - 240px); }
 .dia-of-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
 .dia-of-controls button { background: rgba(10, 18, 38, 0.95); color: #e6f4ff; border: 1px solid rgba(94, 231, 255, 0.45); border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 700; cursor: pointer; }
 .dia-of-controls button:hover { border-color: #22ff88; color: #22ff88; }

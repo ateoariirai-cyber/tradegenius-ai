@@ -21,16 +21,12 @@ const LIBELLES = {
     badge: "XAUUSD → AMD + ICT GOLD",
     strategie: "📈 AMD + ICT GOLD (Accumulation · Manipulation · Distribution · Order Block · Premium/Discount — Londres 22h Tahiti & New York 4h30 Tahiti)",
     attente: "Lance le cycle pour analyser XAUUSD.",
-    radar: "GOLD LIVE",
-    radarSous: "AMD",
   },
   BTCUSD: {
     titre: "Robot BTC — BTCUSD",
     badge: "BTCUSD → BTC TENDANCE",
     strategie: "📈 BTC TENDANCE (Régime H4 · Cassure H1 · Retest M15)",
     attente: "Lance le cycle pour analyser BTCUSD.",
-    radar: "BTC LIVE",
-    radarSous: "Tendance/Cassure/Retest",
   },
 };
 
@@ -257,35 +253,6 @@ export default function RobotScreen({ symbol }) {
 
       <div className="dia-grid">
         <aside className="dia-left">
-          <div className="dia-panel dia-radar-panel">
-            <div className="dia-panel-title">Radar IA / Supervision</div>
-            <div className="dia-radar-wrap">
-              <svg viewBox="0 0 200 200" className="dia-radar-svg">
-                <defs>
-                  <radialGradient id="radarGlow" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stopColor="#5ee7ff" stopOpacity="0.45" />
-                    <stop offset="55%" stopColor="#7b2ff7" stopOpacity="0.25" />
-                    <stop offset="100%" stopColor="#02050d" stopOpacity="0" />
-                  </radialGradient>
-                </defs>
-                <circle cx="100" cy="100" r="88" fill="url(#radarGlow)" stroke="rgba(94,231,255,0.35)" strokeWidth="1.5" />
-                <circle cx="100" cy="100" r="64" fill="none" stroke="rgba(94,231,255,0.25)" strokeWidth="1" strokeDasharray="4 4" />
-                <circle cx="100" cy="100" r="38" fill="none" stroke="rgba(255,95,158,0.35)" strokeWidth="1.2" />
-                <line x1="100" y1="12" x2="100" y2="188" stroke="rgba(94,231,255,0.16)" strokeWidth="1" />
-                <line x1="12" y1="100" x2="188" y2="100" stroke="rgba(94,231,255,0.16)" strokeWidth="1" />
-                <circle cx="132" cy="76" r="4" fill="#5ee7ff" />
-                <circle cx="74" cy="128" r="3.5" fill="#ff5f9e" />
-                <circle cx="120" cy="134" r="3" fill="#00e6a8" />
-                <text x="100" y="96" textAnchor="middle" fill="#5ee7ff" fontSize="13" fontWeight="800">
-                  {estOr && goldPaused ? "PAUSE OR" : lib.radar}
-                </text>
-                <text x="100" y="114" textAnchor="middle" fill="#9fc3e0" fontSize="10">
-                  {lib.radarSous}
-                </text>
-              </svg>
-            </div>
-          </div>
-
           <div className="dia-panel">
             <div className="dia-panel-title">Protection & Risque</div>
             <div className="dia-risk-list">

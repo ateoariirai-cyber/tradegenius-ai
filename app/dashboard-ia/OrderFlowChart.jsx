@@ -169,13 +169,13 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const finFenetre = toutes.length - decalage;
   const candles = toutes.slice(finFenetre - nbVisible, finFenetre);
   const enDirect = decalage === 0;
-  const W = 920, H = 560;
+  const W = 920, H = 720; // graphique allongé en hauteur (demande d'Ariirai, 2026-12-28)
   const x0 = 8, x1 = 676; // zone bougies
   const axeX = 684; // échelle de prix (chiffres à côté du graphique)
   const profX = 764, profW = 148; // volume profile latéral
-  const yPrix0 = 14, yPrix1 = 322;
-  const yVol0 = 336, yVol1 = 388;
-  const yCvd0 = 412, yCvd1 = 498;
+  const yPrix0 = 14, yPrix1 = 450;
+  const yVol0 = 466, yVol1 = 536;
+  const yCvd0 = 562, yCvd1 = 672;
 
   const haut = Math.max(...candles.map((c) => c.high));
   const bas = Math.min(...candles.map((c) => c.low));
