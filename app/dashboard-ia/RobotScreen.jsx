@@ -216,9 +216,10 @@ export default function RobotScreen({ symbol }) {
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 8 }}>
           <input type="number" placeholder="Prix" value={manualPrice} onChange={(e) => setManualPrice(e.target.value)} style={{ padding: 6, borderRadius: 6, border: "1px solid rgba(94,231,255,0.3)", background: "rgba(0,12,30,0.7)", color: "#dceeff", width: 140 }} />
-          <input type="number" placeholder="SL (optionnel)" value={manualSL} onChange={(e) => setManualSL(e.target.value)} style={{ padding: 6, borderRadius: 6, border: "1px solid rgba(94,231,255,0.3)", background: "rgba(0,12,30,0.7)", color: "#dceeff", width: 140 }} />
-          <input type="number" placeholder="TP (optionnel)" value={manualTP} onChange={(e) => setManualTP(e.target.value)} style={{ padding: 6, borderRadius: 6, border: "1px solid rgba(94,231,255,0.3)", background: "rgba(0,12,30,0.7)", color: "#dceeff", width: 140 }} />
+          <input type="number" placeholder="SL automatique" value={manualSL} onChange={(e) => setManualSL(e.target.value)} style={{ padding: 6, borderRadius: 6, border: "1px solid rgba(94,231,255,0.3)", background: "rgba(0,12,30,0.7)", color: "#dceeff", width: 140 }} />
+          <input type="number" placeholder="TP automatique" value={manualTP} onChange={(e) => setManualTP(e.target.value)} style={{ padding: 6, borderRadius: 6, border: "1px solid rgba(94,231,255,0.3)", background: "rgba(0,12,30,0.7)", color: "#dceeff", width: 140 }} />
         </div>
+        <div style={{ fontSize: 12, color: "#9fc3e0", marginBottom: 8 }}>🛡️ SL/TP automatiques : dès que tu appuies sur BUY ou SELL, l'exécuteur place tout seul le stop loss et l'objectif (risque plafonné à 3 $). Tu n'as rien à remplir.</div>
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, marginBottom: 8 }}>
           <input type="checkbox" checked={manualConfirm} onChange={(e) => setManualConfirm(e.target.checked)} />
           Je confirme vouloir envoyer cet ordre manuel sur {symbol}.
