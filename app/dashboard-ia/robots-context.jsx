@@ -464,6 +464,8 @@ export function RobotsProvider({ children }) {
           goldInfo = ict;
         } else if (ict.signal === "BUY" || ict.signal === "SELL") {
           goldInfo = { ...goldInfo, reason: `${goldInfo.reason} ICT : limite de 2 petits trades du jour atteinte.` };
+        } else {
+          goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${ict.reason}` };
         }
       }
       if ((goldInfo.signal === "BUY" || goldInfo.signal === "SELL") && !goldInfo.ictPetitTrade && amdSessionRef.current === goldInfo.sessionCle) {
