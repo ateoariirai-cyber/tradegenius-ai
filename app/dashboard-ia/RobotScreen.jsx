@@ -81,7 +81,7 @@ export default function RobotScreen({ symbol }) {
         sl: manualSL ? Number(manualSL) : null,
         tp: manualTP ? Number(manualTP) : null,
       });
-      setManualMessage(`✅ Ordre manuel ${side} enregistré pour ${symbol}.`);
+      setManualMessage(`🖐️ Signal manuel ${side} envoyé à l'exécuteur pour ${symbol}, en attente de ses contrôles (compte démo, risque, position). Vérifie la fenêtre de l'exécuteur et MT5.`);
       setManualConfirm(false);
     } catch (err) {
       setManualMessage(`❌ Erreur : ${err.message}`);
