@@ -10,7 +10,7 @@
 // Affichage/confirmation uniquement : ce composant ne déclenche aucun
 // trade et ne touche pas aux cycles des robots.
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { analyserOrderFlowProfile } from "../../lib/orderflow-profile";
 import { chargerOrderFlowBtc } from "../../lib/btc-orderflow";
@@ -28,6 +28,25 @@ const fmtPrix = (v) =>
   v == null || !Number.isFinite(Number(v))
     ? "—"
     : Number(v).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// Étiquettes de l'échelle de prix : Or 2 décimales, BTC sans décimale
+// quand le pas de l'échelle est >= 1 (plus lisible à côté du graphique).
+const fmtAxe = (v, estOr, pas) =>
+  Number(v).toLocaleString("fr-FR", {
+    minimumFractionDigits: estOr || pas < 1 ? 2 : 0,
+    maximumFractionDigits: estOr || pas < 1 ? 2 : 0,
+  });
+
+// Pas « rond » pour l'échelle (1, 2, 2,5, 5, 10 × puissance de 10),
+// visant environ 6 niveaux sur la hauteur visible.
+function pasEchelle(plage) {
+  const brut = Math.max(plage, 1e-9) / 6;
+  const puissance = Math.pow(10, Math.floor(Math.log10(brut)));
+  for (const m of [1, 2, 2.5, 5, 10]) {
+    if (brut <= m * puissance) return m * puissance;
+  }
+  return 10 * puissance;
+}
 
 async function chargerOrderFlowOr(symbol) {
   const limiteFuture = new Date(Date.now() + 60000).toISOString();
@@ -64,6 +83,39 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const estOr = symbol === "XAUUSD";
   const [data, setData] = useState(null);
   const [erreur, setErreur] = useState(null);
+  // Vue du graphique façon TradingView : nombre de bougies visibles et
+  // décalage en bougies depuis la fin (0 = direct). Le rafraîchissement
+  // 10 s ne touche pas à cette vue.
+  const [vue, setVue] = useState({ nb: 60, decalage: 0 });
+  const totalRef = useRef(60);
+  const svgRef = useRef(null);
+  const glisserRef = useRef(null);
+
+  const zoomer = useCallback((facteur) => {
+    setVue((v) => ({
+      ...v,
+      nb: Math.min(Math.max(Math.round(v.nb * facteur), 15), Math.max(totalRef.current, 15)),
+    }));
+  }, []);
+  const decaler = useCallback((pas) => {
+    setVue((v) => ({
+      ...v,
+      decalage: Math.min(Math.max(v.decalage + pas, 0), Math.max(totalRef.current - v.nb, 0)),
+    }));
+  }, []);
+  const resetVue = useCallback(() => setVue({ nb: 60, decalage: 0 }), []);
+
+  // Molette : zoomer/dézoomer sans faire défiler la page.
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return undefined;
+    const onWheel = (e) => {
+      e.preventDefault();
+      zoomer(e.deltaY < 0 ? 0.8 : 1.25);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [zoomer, data]);
 
   const charger = useCallback(async () => {
     try {
@@ -110,9 +162,16 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
     );
   }
 
-  const candles = data.candles.slice(-60);
+  const toutes = data.candles;
+  totalRef.current = toutes.length;
+  const nbVisible = Math.min(vue.nb, toutes.length);
+  const decalage = Math.min(vue.decalage, Math.max(toutes.length - nbVisible, 0));
+  const finFenetre = toutes.length - decalage;
+  const candles = toutes.slice(finFenetre - nbVisible, finFenetre);
+  const enDirect = decalage === 0;
   const W = 920, H = 560;
-  const x0 = 8, x1 = 752; // zone bougies
+  const x0 = 8, x1 = 676; // zone bougies
+  const axeX = 684; // échelle de prix (chiffres à côté du graphique)
   const profX = 764, profW = 148; // volume profile latéral
   const yPrix0 = 14, yPrix1 = 322;
   const yVol0 = 336, yVol1 = 388;
@@ -122,6 +181,18 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const bas = Math.min(...candles.map((c) => c.low));
   const marge = (haut - bas) * 0.06 || 1;
   const yPrix = (p) => yPrix0 + ((haut + marge - p) / (haut - bas + 2 * marge)) * (yPrix1 - yPrix0);
+  // Échelle de prix : mêmes formules que les bougies et le Volume Profile.
+  const pasAxe = pasEchelle(haut - bas + 2 * marge);
+  const niveauxAxe = [];
+  for (let p = Math.ceil((bas - marge) / pasAxe) * pasAxe; p <= haut + marge; p += pasAxe) {
+    niveauxAxe.push(Math.round(p / pasAxe) * pasAxe);
+  }
+  const prixActuel = livePrice && Number.isFinite(Number(livePrice))
+    ? Number(livePrice)
+    : candles[candles.length - 1]?.close;
+  const yActuel = prixActuel != null
+    ? Math.min(Math.max(yPrix(prixActuel), yPrix0 + 8), yPrix1 - 8)
+    : null;
   const pasX = (x1 - x0) / Math.max(candles.length, 1);
   const largeurBougie = Math.max(3, pasX * 0.72);
   const volMax = Math.max(...candles.map((c) => c.volume), 1e-9);
@@ -173,8 +244,61 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         </div>
       </div>
 
-      <svg viewBox={`0 0 ${W} ${H}`} className="dia-of-svg" role="img" aria-label={`Graphique Order Flow ${symbol}`}>
+      <div className="dia-of-controls">
+        <button type="button" onClick={() => zoomer(0.75)} title="Agrandir (zoom +)">＋ Zoom</button>
+        <button type="button" onClick={() => zoomer(1.33)} title="Réduire (zoom −)">－ Zoom</button>
+        <button type="button" onClick={() => decaler(Math.max(Math.round(nbVisible / 4), 1))} title="Décaler vers le passé">◀</button>
+        <button type="button" onClick={() => decaler(-Math.max(Math.round(nbVisible / 4), 1))} title="Décaler vers le présent">▶</button>
+        <button type="button" onClick={resetVue} className={enDirect ? "" : "dia-of-reset-actif"} title="Revenir à la vue normale en direct">
+          ⟲ Direct
+        </button>
+        <span className="dia-of-vue-info">
+          {enDirect
+            ? `${nbVisible} bougies · en direct · molette = zoom, glisser = décaler`
+            : `⚠️ Vue décalée dans le passé (${decalage} bougies) — pas en direct, cliquez ⟲ Direct`}
+        </span>
+      </div>
+
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${W} ${H}`}
+        className="dia-of-svg"
+        role="img"
+        aria-label={`Graphique Order Flow ${symbol}`}
+        style={{ cursor: "grab", touchAction: "pan-y" }}
+        onPointerDown={(e) => {
+          glisserRef.current = { x: e.clientX, reste: 0 };
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const g = glisserRef.current;
+          if (!g) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const dxViewBox = ((e.clientX - g.x) / Math.max(rect.width, 1)) * W;
+          const pas = (x1 - x0) / Math.max(nbVisible, 1);
+          const bougies = Math.trunc((dxViewBox + g.reste) / pas);
+          if (bougies !== 0) {
+            // Glisser vers la droite = remonter dans le passé.
+            decaler(bougies);
+            g.reste = dxViewBox + g.reste - bougies * pas;
+            g.x = e.clientX;
+          }
+        }}
+        onPointerUp={() => { glisserRef.current = null; }}
+        onPointerCancel={() => { glisserRef.current = null; }}
+      >
         <rect x="0" y="0" width={W} height={H} fill="#000" />
+        {/* Échelle de prix à côté du graphique + grille horizontale */}
+        {niveauxAxe.map((p) => (
+          <g key={`axe-${p}`}>
+            <line x1={x0} x2={x1} y1={yPrix(p)} y2={yPrix(p)}
+              stroke="rgba(159,195,224,0.14)" strokeWidth="1" />
+            <text x={axeX} y={yPrix(p) + 4} fill="#cfe8ff" fontSize="12" fontWeight="600">
+              {fmtAxe(p, estOr, pasAxe)}
+            </text>
+          </g>
+        ))}
+        <line x1={x1 + 2} x2={x1 + 2} y1={yPrix0} y2={yPrix1} stroke="rgba(159,195,224,0.35)" strokeWidth="1" />
         {data.vaHigh != null && data.vaLow != null && (
           <rect x={x0} y={yPrix(data.vaHigh)} width={x1 - x0}
             height={Math.max(yPrix(data.vaLow) - yPrix(data.vaHigh), 1)}
@@ -202,6 +326,17 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
             </g>
           );
         })}
+        {/* Prix actuel en évidence sur l'échelle */}
+        {prixActuel != null && yActuel != null && (
+          <g>
+            <line x1={x0} x2={x1} y1={yPrix(prixActuel)} y2={yPrix(prixActuel)}
+              stroke="#22ff88" strokeWidth="1" strokeDasharray="3 4" opacity="0.7" />
+            <rect x={axeX - 3} y={yActuel - 10} width={profX - axeX - 2} height="20" rx="4" fill="#0a5c36" />
+            <text x={axeX + 1} y={yActuel + 4} fill="#ffffff" fontSize="12" fontWeight="800">
+              {fmtAxe(prixActuel, estOr, pasAxe)}
+            </text>
+          </g>
+        )}
         {/* Volume Profile latéral, aligné sur l'échelle de prix */}
         {data.profile
           .filter((l) => l.prix >= bas - marge && l.prix <= haut + marge)
@@ -219,8 +354,8 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
           points={candles.map((c, i) => `${x0 + i * pasX + pasX / 2},${yCvd(c.cvd)}`).join(" ")}
           fill="none" stroke="#22ff88" strokeWidth="2"
         />
-        {candles.filter((_, i) => i % 12 === 0).map((c, i) => (
-          <text key={c.time || i} x={x0 + i * 12 * pasX} y={H - 18} fill="#6f9cc4" fontSize="11">
+        {candles.map((c, i) => ({ c, i })).filter(({ i }) => i % Math.max(Math.ceil(nbVisible / 5), 1) === 0).map(({ c, i }) => (
+          <text key={c.time || i} x={x0 + i * pasX} y={H - 18} fill="#6f9cc4" fontSize="11">
             {fmtHeure(c.time)}
           </text>
         ))}

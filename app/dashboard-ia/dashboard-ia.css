@@ -414,6 +414,11 @@
 /* ===== Order Flow (capture « 5 ORDERFLOW TOOLS ») ===== */
 .dia-of-panel { background: #000; margin-bottom: 12px; }
 .dia-of-svg { width: 100%; height: auto; display: block; background: #000; border-radius: 8px; }
+.dia-of-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.dia-of-controls button { background: rgba(10, 18, 38, 0.95); color: #e6f4ff; border: 1px solid rgba(94, 231, 255, 0.45); border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 700; cursor: pointer; }
+.dia-of-controls button:hover { border-color: #22ff88; color: #22ff88; }
+.dia-of-controls button.dia-of-reset-actif { background: #0a5c36; border-color: #22ff88; color: #fff; }
+.dia-of-vue-info { color: #9fc3e0; font-size: 11px; }
 .dia-of-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
 .dia-of-card { background: rgba(10, 18, 38, 0.9); border: 1px solid rgba(168, 85, 247, 0.4); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 3px; color: #9fc3e0; font-size: 11px; }
 .dia-of-card strong { color: #e6f4ff; font-size: 18px; }
