@@ -433,13 +433,17 @@ export function RobotsProvider({ children }) {
         fetchXauHistorical("1m", 200),
       ]);
 
+      // Calendrier économique branché (28 décembre 2026) : annonces
+      // USD à fort impact, fenêtre NO_TRADE 30 min avant/après.
+      // Le cycle continue pour écrire les rapports des agents ;
+      // le blocage transforme le signal en NO_TRADE plus bas.
       const news = agentArrete("news_intelligence")
-        ? { blocked: false, reason: "News Intelligence coupé par son interrupteur." }
-        : checkNews();
+        ? { blocked: false, calendarConnected: false, reason: "News Intelligence coupé par son interrupteur." }
+        : await checkNews();
       const agentsRequisOr = ["data_engine", "liquidity_hunter", "volume_sniper", "order_flow"];
       const agentOff = agentsRequisOr.find((id) => agentArrete(id));
-      if (agentOff || news.blocked) {
-        const raison = agentOff ? `Agent ${agentOff} coupé par son interrupteur` : news.reason;
+      if (agentOff) {
+        const raison = `Agent ${agentOff} coupé par son interrupteur`;
         patchRobot(ROBOT_OR, {
           strategyInfo: { signal: "NO_TRADE", reason: raison },
           decision: { action: "NO_TRADE", risk: "<= 0.50%", confidence: "--", veto: true },
@@ -496,6 +500,18 @@ export function RobotsProvider({ children }) {
         }
       }
 
+      // Fenêtre d'annonce USD à fort impact : aucun trade, même si
+      // la stratégie AMD/ICT donne un signal.
+      if (news.blocked && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
+        goldInfo = {
+          signal: "NO_TRADE",
+          reason: `Signal ${goldInfo.signal} bloqué par le calendrier économique : ${news.reason}`,
+          entry: null, sl: null, tp: null,
+        };
+      } else if (news.blocked) {
+        goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${news.reason}` };
+      }
+
       // Sniper Entry : validation finale avant envoi du signal.
       const sniperOr = agentArrete("sniper_entry")
         ? { ok: false, report: "Sniper Entry coupé par son interrupteur : signal bloqué." }
@@ -528,7 +544,7 @@ export function RobotsProvider({ children }) {
       await ecrireRapportsAgents("XAUUSD", {
         risk: { status: risque.approved ? "ok" : "veto", report: risque.reason },
         data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}` },
-        news: { status: "idle", report: news.reason },
+        news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: news.reason },
         liquidity: { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: goldInfo.reason },
         volume: flux.ok
           ? { status: "ok", report: `Volume Profile M5 : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc}` }
@@ -607,14 +623,26 @@ export function RobotsProvider({ children }) {
       if (!validationBtc.ok && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
         btcInfo = { ...btcInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: validationBtc.report };
       }
-      const newsBtc = checkNews();
+      // Même calendrier économique que l'Or : fenêtre NO_TRADE
+      // 30 min avant/après les annonces USD à fort impact.
+      const newsBtc = await checkNews();
+      if (newsBtc.blocked && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
+        btcInfo = {
+          ...btcInfo,
+          signal: "NO_TRADE",
+          entry: null, sl: null, tp: null,
+          reason: `Signal ${btcInfo.signal} bloqué par le calendrier économique : ${newsBtc.reason}`,
+        };
+      } else if (newsBtc.blocked) {
+        btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${newsBtc.reason}` };
+      }
       const risque = await vetoRisque(btcInfo.score ?? null);
       const veto = !risque.approved || newsBtc.blocked || btcInfo.signal === "NO_TRADE";
       const phase = btcInfo.phase || "--";
       ecrireRapportsBtc({
         risk: { status: risque.approved ? "ok" : "veto", report: risque.reason },
         data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}` },
-        news: { status: newsBtc.blocked ? "veto" : "idle", report: newsBtc.reason },
+        news: { status: newsBtc.blocked ? "veto" : newsBtc.calendarConnected ? "ok" : "idle", report: newsBtc.reason },
         regime: { status: btcInfo.regime && btcInfo.regime !== "NEUTRE" ? "ok" : "idle", report: `Régime H4 ${btcInfo.regime ? btcInfo.regime.toLowerCase() : "--"} : ${btcInfo.regime === "HAUSSIER" ? "achats seulement" : btcInfo.regime === "BAISSIER" ? "ventes seulement" : "pas de tendance, pas de trade"}.` },
         niveau: { status: btcInfo.niveau ? "ok" : "idle", report: btcInfo.niveau ? `Niveau H1 ${Number(btcInfo.niveau).toFixed(0)} touché ${btcInfo.touches || "--"} fois.` : "En attente d'une consolidation contre un niveau net." },
         volume: { status: ["Cassure", "Retest"].includes(phase) ? "ok" : "idle", report: phase === "Retest" || btcInfo.signal !== "NO_TRADE" ? "Cassure H1 confirmée, on surveille le retest." : "En attente d'une clôture H1 au-delà du niveau avec volume." },
