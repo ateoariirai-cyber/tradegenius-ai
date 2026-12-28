@@ -212,10 +212,10 @@ export default function DashboardIA() {
         </div>
       </section>
 
-      {/* Interrupteurs communs des 9 agents */}
+      {/* Interrupteurs des 9 agents : ils servent uniquement l'Or */}
       <section className="dia-panel dia-agents-panel">
         <div className="dia-panel-header">
-          <span className="dia-panel-title">Les 9 Agents (communs)</span>
+          <span className="dia-panel-title">Les 9 Agents (Or uniquement)</span>
           <span className="dia-count-badge">{AGENTS.length}</span>
         </div>
         <div className="dia-agents-list">

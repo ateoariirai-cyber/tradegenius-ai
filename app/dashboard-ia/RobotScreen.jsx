@@ -210,8 +210,9 @@ export default function RobotScreen({ symbol }) {
         </div>
       </section>
 
-      {/* Rapports des agents, filtrés sur ce symbole uniquement */}
-      <AgentsReport symbol={symbol} />
+      {/* Les 9 agents servent uniquement l'Or (décision d'Ariirai,
+          2026-12-27). Le robot BTC n'a pas de tableau d'agents. */}
+      {estOr && <AgentsReport symbol={symbol} />}
 
       <section className="dia-panel" style={{ marginBottom: 12, borderColor: "rgba(94,231,255,0.45)" }}>
         <div className="dia-panel-header">

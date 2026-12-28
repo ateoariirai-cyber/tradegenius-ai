@@ -539,19 +539,8 @@ export function RobotsProvider({ children }) {
         });
         return;
       }
-      const agentsRequisBtc = ["data_engine", "order_flow"];
-      const agentOffBtc = agentsRequisBtc.find((id) => agentArrete(id));
-      const newsBtc = agentArrete("news_intelligence")
-        ? { blocked: false, reason: "News Intelligence coupé par son interrupteur." }
-        : checkNews();
-      if (agentOffBtc || newsBtc.blocked) {
-        const raison = agentOffBtc ? `Agent ${agentOffBtc} coupé par son interrupteur` : newsBtc.reason;
-        patchRobot(ROBOT_BTC, {
-          strategyInfo: { signal: "NO_TRADE", reason: raison },
-          decision: { action: "NO_TRADE", risk: "<= 0.50%", confidence: "--", veto: true },
-        });
-        return;
-      }
+      // Les 9 agents servent uniquement l'Or (décision d'Ariirai,
+      // 2026-12-27) : aucun agent dans le cycle BTC.
       const [candles4h, candles1h, candlesM15, candlesM5] = await Promise.all([
         fetchHistoricalData("BTCUSD", "4h", 260),
         fetchHistoricalData("BTCUSD", "1h", 300),
@@ -561,18 +550,10 @@ export function RobotsProvider({ children }) {
 
       // Stratégie BTC propre : Tendance H4, Cassure H1, Retest M15.
       // L'AMD reste réservée à l'Or.
-      let btcInfo = evaluateBtcTrend({
+      const btcInfo = evaluateBtcTrend({
         candles4h, candles1h, candlesM15, candlesM5,
         price: priceData.price,
       });
-
-      // Sniper Entry : validation finale avant envoi du signal.
-      const sniperBtc = agentArrete("sniper_entry")
-        ? { ok: false, report: "Sniper Entry coupé par son interrupteur : signal bloqué." }
-        : validationSniper(btcInfo, priceData.price);
-      if (!sniperBtc.ok && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
-        btcInfo = { ...btcInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: sniperBtc.report };
-      }
 
       const risque = await vetoRisque();
       const veto = !risque.approved || btcInfo.signal === "NO_TRADE";
@@ -593,17 +574,6 @@ export function RobotsProvider({ children }) {
         },
       });
 
-      await ecrireRapportsAgents("BTCUSD", {
-        risk: { status: risque.approved ? "ok" : "veto", report: risque.reason },
-        data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}` },
-        news: { status: "idle", report: newsBtc.reason },
-        liquidity: { status: "idle", report: "Agent Or uniquement : ne lit pas le BTC." },
-        volume: { status: "idle", report: "Agent Or uniquement : ne lit pas le BTC." },
-        strategie: { status: btcInfo.signal === "NO_TRADE" ? "idle" : "ok", report: btcInfo.reason },
-        market: { status: "ok", report: `Lecture technique BTC : régime H4 ${btcInfo.regime ? btcInfo.regime.toLowerCase() : "--"}, phase ${btcInfo.phase || "--"}${btcInfo.niveau ? `, niveau ${Number(btcInfo.niveau).toFixed(0)}` : ""}.` },
-        trailing: { status: "idle", report: "Gestion des positions par position_manager.py sur le PC/MT5 : break-even à 1R, trailing dès 1,3R à 0,8R. Le site ne déplace pas les stops." },
-        sniper: { status: sniperBtc.ok && btcInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: sniperBtc.report },
-      });
 
       if (!veto && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
         await envoyerSignalValide({
