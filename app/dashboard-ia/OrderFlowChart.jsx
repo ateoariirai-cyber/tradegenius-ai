@@ -208,6 +208,38 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
     ? Math.max(...data.heatmap.asks.map((l) => l.qte), ...data.heatmap.bids.map((l) => l.qte), 1e-9)
     : 1;
 
+  // Absorption (affichage seulement, jamais un déclencheur de trade) :
+  // fort delta agressif contre un extrême, volume élevé, mais le prix
+  // ne progresse pas et la mèche rejette. BTC : delta réel Binance.
+  // Or : delta estimé XM, étiqueté comme estimé dans la légende.
+  // Haut : achats agressifs absorbés en haut (delta > 0, longue mèche
+  // haute, clôture sans progression). Bas : ventes agressives
+  // absorbées en bas (delta < 0, longue mèche basse, clôture qui tient).
+  const volumesTries = candles.map((c) => c.volume).sort((a, b) => a - b);
+  const volMedian = volumesTries[Math.floor(volumesTries.length / 2)] || 1e-9;
+  const absorptions = candles.flatMap((c, i) => {
+    const plage = c.high - c.low;
+    if (!(plage > 0) || !(c.volume > 0) || c.delta == null) return [];
+    const ratioDelta = c.delta / c.volume;
+    const forceVolume = c.volume / Math.max(volMedian, 1e-9);
+    if (forceVolume < 1.3 || Math.abs(ratioDelta) < 0.25) return [];
+    const mecheHaute = c.high - Math.max(c.open, c.close);
+    const mecheBasse = Math.min(c.open, c.close) - c.low;
+    const progression = (c.close - c.open) / plage;
+    const intensite = Math.min(Math.abs(ratioDelta) * forceVolume, 3);
+    if (ratioDelta > 0 && mecheHaute >= 0.35 * plage && progression <= 0.3) {
+      return [{ i, type: "haut", prix: c.high, intensite }];
+    }
+    if (ratioDelta < 0 && mecheBasse >= 0.35 * plage && progression >= -0.3) {
+      return [{ i, type: "bas", prix: c.low, intensite }];
+    }
+    return [];
+  });
+  // Liquidité : plus haut / plus bas récents de la fenêtre affichée
+  // (zones où les stops s'accumulent), en plus du POC/Value Area.
+  const liqHaut = Math.max(...candles.map((c) => c.high));
+  const liqBas = Math.min(...candles.map((c) => c.low));
+
   return (
     <div className="dia-panel dia-of-panel">
       {header}
@@ -257,6 +289,12 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
             ? `${nbVisible} bougies · en direct · molette = zoom, glisser = décaler`
             : `⚠️ Vue décalée dans le passé (${decalage} bougies) — pas en direct, cliquez ⟲ Direct`}
         </span>
+      </div>
+      <div className="dia-of-vue-info" style={{ marginBottom: 8 }}>
+        🫧 Bulles = absorption ({estOr ? "estimée — XM" : "réelle — Binance"}) : au-dessus de la mèche = absorption du haut
+        (achats absorbés), en dessous = absorption du bas (ventes absorbées), taille = intensité.
+        Lignes pointillées cyan = liquidité (plus haut / plus bas récents), orange = POC.
+        Affichage seulement, pas un signal de trade.
       </div>
 
       <svg
@@ -308,6 +346,17 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
           <line x1={x0} x2={x1} y1={yPrix(data.poc)} y2={yPrix(data.poc)}
             stroke="#f59e0b" strokeWidth="1.4" strokeDasharray="6 4" />
         )}
+        {/* Liquidité : plus haut / plus bas récents de la fenêtre */}
+        <line x1={x0} x2={x1} y1={yPrix(liqHaut)} y2={yPrix(liqHaut)}
+          stroke="rgba(94,231,255,0.65)" strokeWidth="1.2" strokeDasharray="2 5" />
+        <line x1={x0} x2={x1} y1={yPrix(liqBas)} y2={yPrix(liqBas)}
+          stroke="rgba(94,231,255,0.65)" strokeWidth="1.2" strokeDasharray="2 5" />
+        <text x={x0 + 4} y={yPrix(liqHaut) - 4} fill="#5ee7ff" fontSize="10" fontWeight="700">
+          Liquidité haut {fmtAxe(liqHaut, estOr, pasAxe)}
+        </text>
+        <text x={x0 + 4} y={yPrix(liqBas) + 13} fill="#5ee7ff" fontSize="10" fontWeight="700">
+          Liquidité bas {fmtAxe(liqBas, estOr, pasAxe)}
+        </text>
         {candles.map((c, i) => {
           const cx = x0 + i * pasX + pasX / 2;
           const hausse = c.close >= c.open;
@@ -337,6 +386,29 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
             </text>
           </g>
         )}
+        {/* Bulles d'absorption au-dessus / en dessous des mèches */}
+        {absorptions.map((a) => {
+          const cx = x0 + a.i * pasX + pasX / 2;
+          const r = 7 + a.intensite * 3.5;
+          const cy = a.type === "haut"
+            ? Math.max(yPrix(a.prix) - r - 4, yPrix0 + r)
+            : Math.min(yPrix(a.prix) + r + 4, yPrix1 - r);
+          const couleur = a.type === "haut" ? "#ff4d6d" : "#22ff88";
+          return (
+            <g key={`abs-${a.type}-${a.i}`}>
+              <circle cx={cx} cy={cy} r={r} fill={couleur} fillOpacity="0.28"
+                stroke={couleur} strokeWidth="1.6" />
+              <text x={cx} y={cy + 3.5} textAnchor="middle" fill="#ffffff"
+                fontSize="9" fontWeight="800">
+                {a.type === "haut" ? "AH" : "AB"}
+              </text>
+              <text x={cx} y={a.type === "haut" ? cy - r - 3 : cy + r + 11}
+                textAnchor="middle" fill={couleur} fontSize="9" fontWeight="700">
+                {a.type === "haut" ? "Absorption haut" : "Absorption bas"}
+              </text>
+            </g>
+          );
+        })}
         {/* Volume Profile latéral, aligné sur l'échelle de prix */}
         {data.profile
           .filter((l) => l.prix >= bas - marge && l.prix <= haut + marge)

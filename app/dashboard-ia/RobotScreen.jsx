@@ -250,6 +250,11 @@ export default function RobotScreen({ symbol }) {
         <div className="dia-metric-box"><span className="dia-metric-label">BUY / SELL</span><span className="dia-metric-val">{robot.stats.buy ?? "--"} / {robot.stats.sell ?? "--"}</span></div>
       </section>
 
+      {/* Graphique Order Flow en pleine largeur de l'écran : BTC réel
+          Binance, Or estimé XM. Affichage/confirmation seulement, les
+          cycles et les 9 agents de chaque robot restent inchangés. */}
+      <OrderFlowChart symbol={symbol} info={info} livePrice={robot.livePrice} />
+
       <div className="dia-grid">
         <aside className="dia-left">
           <div className="dia-panel dia-radar-panel">
@@ -314,11 +319,6 @@ export default function RobotScreen({ symbol }) {
         </aside>
 
         <main className="dia-center">
-          {/* Graphique Order Flow : BTC réel Binance, Or estimé XM.
-              Affichage/confirmation seulement, les cycles et les
-              9 agents de chaque robot restent inchangés. */}
-          <OrderFlowChart symbol={symbol} info={info} livePrice={robot.livePrice} />
-
           <div className="dia-panel">
             <div className="dia-panel-header">
               <span className="dia-panel-title">Journal {estOr ? "Or" : "BTC"}</span>

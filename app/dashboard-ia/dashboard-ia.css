@@ -412,7 +412,7 @@
 }
 
 /* ===== Order Flow (capture « 5 ORDERFLOW TOOLS ») ===== */
-.dia-of-panel { background: #000; margin-bottom: 12px; }
+.dia-of-panel { background: #000; margin-bottom: 12px; width: 100%; max-width: none; }
 .dia-of-svg { width: 100%; height: auto; display: block; background: #000; border-radius: 8px; }
 .dia-of-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
 .dia-of-controls button { background: rgba(10, 18, 38, 0.95); color: #e6f4ff; border: 1px solid rgba(94, 231, 255, 0.45); border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 700; cursor: pointer; }
