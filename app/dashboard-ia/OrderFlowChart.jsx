@@ -212,7 +212,14 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const yActuel = prixActuel != null
     ? Math.min(Math.max(yPrix(prixActuel), yPrix0 + 8), yPrix1 - 8)
     : null;
-  const pasX = (x1 - x0) / Math.max(candles.length, 1);
+  // Marge franche à droite après la dernière bougie (demande
+  // d'Ariirai, 2026-12-28) : les bougies occupent les 80 % de gauche
+  // de la zone, les 20 % de droite restent libres comme sur
+  // TradingView, pour respirer et voir la suite du prix, l'échelle
+  // et les bulles. Grille, POC, liquidité et prix actuel traversent
+  // toute la zone jusqu'à l'échelle.
+  const largeurBougies = (x1 - x0) * 0.8;
+  const pasX = largeurBougies / Math.max(candles.length, 1);
   const largeurBougie = Math.max(3, pasX * 0.72);
   const volMax = Math.max(...candles.map((c) => c.volume), 1e-9);
   const cvdMin = Math.min(...candles.map((c) => c.cvd));
@@ -361,7 +368,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
           if (!g) return;
           const rect = e.currentTarget.getBoundingClientRect();
           const dxViewBox = ((e.clientX - g.x) / Math.max(rect.width, 1)) * W;
-          const pas = (x1 - x0) / Math.max(nbVisible, 1);
+          const pas = ((x1 - x0) * 0.8) / Math.max(nbVisible, 1);
           const bougies = Math.trunc((dxViewBox + g.reste) / pas);
           if (bougies !== 0) {
             // Glisser vers la droite = remonter dans le passé.
