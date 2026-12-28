@@ -14,9 +14,11 @@
 // compte : la limite de perte quotidienne Or+BTC et le veto restent
 // au-dessus des deux robots.
 //
-// Les stratégies actuelles sont conservées telles quelles (Or :
-// gold-liquidity-strategy, BTC : btc-strategy). Le branchement AMD
-// Gold et BTC Tendance est l'étape 6, après accord séparé.
+// Étape 6 branchée le 2026-12-27 à la demande d'Ariirai : robot Or
+// sur la stratégie AMD (accumulation/manipulation/distribution,
+// sessions Londres et New York), robot BTC sur Tendance/Cassure/
+// Retest. L'order flow reste une confirmation qui peut bloquer, et
+// le veto Risk Guardian reste au-dessus des deux robots.
 
 import React, {
   createContext,
@@ -29,9 +31,9 @@ import React, {
 import { supabase } from "../../lib/supabase";
 import { fetchMarketPrice, fetchHistoricalData } from "../../lib/data-engine";
 import { calculateAllIndicators } from "../../lib/indicators-engine";
-import { analyzeBtcSignal } from "../../lib/btc-strategy";
+import { evaluateBtcTrend } from "../../lib/btc-trend-strategy";
 import { fetchXauPrice, fetchXauHistorical } from "../../lib/xau-data";
-import { evaluateGoldLiquidityHunter } from "../../lib/gold-liquidity-strategy";
+import { evaluateAmdGold } from "../../lib/amd-strategy";
 import { analyserOrderFlowProfile, fluxConfirmeSignal } from "../../lib/orderflow-profile";
 import { checkRiskGuardianVeto } from "../../lib/risk-engine";
 import { checkNews } from "../../lib/news-intelligence-agent";
@@ -122,6 +124,8 @@ export function RobotsProvider({ children }) {
   // Anti-doublon par robot : clé du dernier signal validé inséré.
   const busyRef = useRef({ XAUUSD: false, BTCUSD: false });
   const lastSignalKeyRef = useRef({ XAUUSD: null, BTCUSD: null });
+  // AMD : un seul trade par session (Londres puis New York).
+  const amdSessionRef = useRef(null);
 
   useEffect(() => { controlsRef.current = agentControls; }, [agentControls]);
   useEffect(() => { balanceRef.current = xmBalance; }, [xmBalance]);
@@ -398,14 +402,18 @@ export function RobotsProvider({ children }) {
         });
         return;
       }
-      let goldInfo = evaluateGoldLiquidityHunter({
-        candlesM5, candlesM1,
+      // Stratégie principale Or : AMD (accumulation, manipulation,
+      // distribution), sessions de Londres et New York.
+      let goldInfo = evaluateAmdGold({
+        candles1h, candlesM15, candlesM5, candlesM1,
+        price: priceData.price,
         vwap: indicators?.vwap ?? null,
         poc: indicators?.poc ?? null,
-        accountBalance: balanceRef.current ?? 0,
-        dailyTrades: 0, consecutiveLosses: 0, dailyLossPct: 0,
-        openPositions: 0, newsBlocked: news.blocked,
       });
+      if ((goldInfo.signal === "BUY" || goldInfo.signal === "SELL") && amdSessionRef.current === goldInfo.sessionCle) {
+        goldInfo = { ...goldInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null,
+          reason: `AMD ${goldInfo.session} : un trade déjà pris cette session, on attend la prochaine.` };
+      }
 
       // Order Flow + Volume Profile : analyse propre, prise en compte
       // par le robot. Un flux franchement contraire bloque le signal.
@@ -431,15 +439,15 @@ export function RobotsProvider({ children }) {
         dataSource: `${priceData.source || "XM"} — ${priceData.status}`,
         strategyInfo: goldInfo,
         decision: {
-          action: goldInfo.signal === "NO_TRADE" ? "NO_TRADE" : `GOLD ${goldInfo.signal}`,
+          action: goldInfo.signal === "NO_TRADE" ? "NO_TRADE" : `AMD ${goldInfo.signal}`,
           risk: "<= 0.50%",
-          confidence: indicators?.rsi14 ? `RSI ${indicators.rsi14}` : "--",
+          confidence: goldInfo.score != null ? `Score AMD ${goldInfo.score}/90` : `Phase ${goldInfo.phase || "--"}`,
           veto,
         },
         cycle: {
           action: goldInfo.signal,
           signal: goldInfo.signal,
-          logs: [`[GOLD Strategy] : ${goldInfo.signal} — ${goldInfo.reason}`],
+          logs: [`[AMD Gold] : ${goldInfo.signal} — ${goldInfo.reason}`],
         },
       });
 
@@ -457,8 +465,9 @@ export function RobotsProvider({ children }) {
       });
 
       if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
+        amdSessionRef.current = goldInfo.sessionCle;
         await envoyerSignalValide({
-          source: "GOLD LIQUIDITY HUNTER",
+          source: "AMD GOLD",
           symbol: "XAUUSD",
           signal: goldInfo.signal,
           price: goldInfo.entry,
@@ -513,14 +522,17 @@ export function RobotsProvider({ children }) {
         });
         return;
       }
-      const [candles1h, candlesM15, candlesM5] = await Promise.all([
+      const [candles4h, candles1h, candlesM15, candlesM5] = await Promise.all([
+        fetchHistoricalData("BTCUSD", "4h", 260),
         fetchHistoricalData("BTCUSD", "1h", 300),
         fetchHistoricalData("BTCUSD", "15m", 200),
         fetchHistoricalData("BTCUSD", "5m", 200),
       ]);
 
-      const btcInfo = analyzeBtcSignal({
-        candles1h, candlesM15, candlesM5,
+      // Stratégie BTC propre : Tendance H4, Cassure H1, Retest M15.
+      // L'AMD reste réservée à l'Or.
+      const btcInfo = evaluateBtcTrend({
+        candles4h, candles1h, candlesM15, candlesM5,
         price: priceData.price,
       });
 
@@ -531,21 +543,21 @@ export function RobotsProvider({ children }) {
         dataSource: `${priceData.source || "Binance"} — ${priceData.status}`,
         strategyInfo: btcInfo,
         decision: {
-          action: `BTC ${btcInfo.signal}`,
+          action: btcInfo.signal === "NO_TRADE" ? "NO_TRADE" : `BTC ${btcInfo.signal}`,
           risk: "<= 0.50%",
-          confidence: `RSI ${btcInfo.indicators?.rsi?.toFixed?.(1) ?? "--"}`,
+          confidence: btcInfo.score != null ? `Score ${btcInfo.score}/100` : `Phase ${btcInfo.phase || "--"}`,
           veto,
         },
         cycle: {
           action: btcInfo.signal,
           signal: btcInfo.signal,
-          logs: [`[BTC Strategy] : ${btcInfo.signal} — ${btcInfo.reason}`],
+          logs: [`[BTC Tendance] : ${btcInfo.signal} — ${btcInfo.reason}`],
         },
       });
 
       await ecrireRapportsAgents("BTCUSD", {
         risk: { status: risque.approved ? "ok" : "veto", report: risque.reason },
-        data: { status: "ok", report: `Binance ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}` },
+        data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}` },
         news: { status: "idle", report: newsBtc.reason },
         liquidity: { status: "idle", report: "Agent Or uniquement : ne lit pas le BTC." },
         volume: { status: "idle", report: "Agent Or uniquement : ne lit pas le BTC." },
@@ -554,10 +566,10 @@ export function RobotsProvider({ children }) {
 
       if (!veto && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
         await envoyerSignalValide({
-          source: "BTC STRATEGY",
+          source: "BTC TENDANCE CASSURE RETEST",
           symbol: "BTCUSD",
           signal: btcInfo.signal,
-          price: priceData.price,
+          price: btcInfo.entry ?? priceData.price,
           sl: btcInfo.sl ?? null,
           tp: btcInfo.tp ?? null,
         });

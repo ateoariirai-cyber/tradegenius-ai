@@ -20,19 +20,19 @@ const RealTimeChart = dynamic(() => import("./RealTimeChart"), { ssr: false });
 const LIBELLES = {
   XAUUSD: {
     titre: "Robot Or — XAUUSD",
-    badge: "XAUUSD → GOLD LIQUIDITY",
-    strategie: "📈 GOLD LIQUIDITY HUNTER (Sweep + MSS + FVG + VWAP)",
+    badge: "XAUUSD → AMD GOLD",
+    strategie: "📈 AMD GOLD (Accumulation · Manipulation · Distribution — Londres & New York)",
     attente: "Lance le cycle pour analyser XAUUSD.",
     radar: "GOLD LIVE",
-    radarSous: "Liquidity Hunter",
+    radarSous: "AMD",
   },
   BTCUSD: {
     titre: "Robot BTC — BTCUSD",
-    badge: "BTCUSD → BTC STRATEGY 24/7",
-    strategie: "📈 BTC STRATEGY 24/7 (EMA 20/50/200 · RSI · ADX · ATR)",
+    badge: "BTCUSD → BTC TENDANCE",
+    strategie: "📈 BTC TENDANCE (Régime H4 · Cassure H1 · Retest M15)",
     attente: "Lance le cycle pour analyser BTCUSD.",
     radar: "BTC LIVE",
-    radarSous: "BTC 24/7",
+    radarSous: "Tendance/Cassure/Retest",
   },
 };
 
