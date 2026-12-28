@@ -12,6 +12,7 @@ import { useRobots, ROBOT_OR, ROBOT_SWITCH } from "./robots-context";
 import AgentsReport from "./AgentsReport";
 import BtcAgentsReport from "./BtcAgentsReport";
 import OrderFlowChart from "./OrderFlowChart";
+import FullscreenButton from "./FullscreenButton";
 
 const LIBELLES = {
   XAUUSD: {
@@ -108,6 +109,7 @@ export default function RobotScreen({ symbol }) {
           </span>
         </div>
         <div className="dia-topbar-actions">
+          <FullscreenButton />
           <Link href="/dashboard-ia" className="dia-btn-agent" style={{ textDecoration: "none" }}>
             🏠 Commun
           </Link>

@@ -14,6 +14,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { supabase } from "../../lib/supabase";
 import { useRobots, ROBOT_OR, ROBOT_BTC, ROBOT_SWITCH } from "./robots-context";
+import FullscreenButton from "./FullscreenButton";
 
 const AGENTS = [
   { id: "risk_guardian", step: "0️⃣", name: "Risk Guardian", role: "Veto absolu — peut bloquer les deux robots" },
@@ -89,6 +90,7 @@ export default function DashboardIA() {
           <span className="dia-badge-live">Or et BTC séparés, risque commun</span>
         </div>
         <div className="dia-topbar-actions">
+          <FullscreenButton />
           <button
             type="button"
             className="dia-btn-agent"
