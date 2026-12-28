@@ -256,16 +256,25 @@ export function RobotsProvider({ children }) {
   }, []);
 
   const ecrireRapportAgent = useCallback(async (agentId, agentName, sym, status, report, confidence = null) => {
-    try {
+    // Schéma agent_reports non vérifié : si l'insert complet échoue
+    // (colonne absente, ex. confidence ou symbol), réessayer avec
+    // les colonnes de base plutôt que perdre le rapport en silence.
+    const { error } = await supabase.from("agent_reports").insert([{
+      agent_id: agentId,
+      agent_name: agentName,
+      symbol: sym,
+      status,
+      report,
+      confidence,
+    }]);
+    if (error) {
       await supabase.from("agent_reports").insert([{
         agent_id: agentId,
         agent_name: agentName,
-        symbol: sym,
         status,
         report,
-        confidence,
       }]);
-    } catch (_) {}
+    }
   }, []);
 
   const envoyerSignalValide = useCallback(async (sig) => {

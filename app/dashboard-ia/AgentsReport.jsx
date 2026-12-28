@@ -21,16 +21,36 @@ export default function AgentsReport({ symbol }) {
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  const [erreurLecture, setErreurLecture] = useState("");
+
   const charger = useCallback(async () => {
     setLoading(true);
+    // Le schéma exact de agent_reports n'a jamais été vérifié dans
+    // Supabase : si le tri par cree_le ou le filtre symbol échoue
+    // (colonne absente), on réessaie sans, et on affiche l'erreur
+    // au lieu de laisser le tableau vide en silence.
     let requete = supabase
       .from("agent_reports")
       .select("*")
       .order("cree_le", { ascending: false })
       .limit(100);
     if (symbol) requete = requete.eq("symbol", symbol);
-    const { data, error } = await requete;
-    if (!error) setReports(data || []);
+    let { data, error } = await requete;
+    if (error) {
+      ({ data, error } = await supabase
+        .from("agent_reports")
+        .select("*")
+        .limit(200));
+      if (!error && symbol) {
+        data = (data || []).filter((r) => !r.symbol || r.symbol === symbol);
+      }
+    }
+    if (error) {
+      setErreurLecture(error.message || "Lecture des rapports impossible.");
+    } else {
+      setErreurLecture("");
+      setReports(data || []);
+    }
     setLoading(false);
   }, [symbol]);
 
@@ -106,6 +126,11 @@ export default function AgentsReport({ symbol }) {
       </table>
 
       {loading && <div style={{ fontSize: 11, color: "#6f9cc4", marginTop: 6 }}>Chargement...</div>}
+      {erreurLecture && (
+        <div style={{ fontSize: 11, color: "#ff8fab", marginTop: 6 }}>
+          Rapports illisibles dans Supabase : {erreurLecture}
+        </div>
+      )}
     </section>
   );
 }
