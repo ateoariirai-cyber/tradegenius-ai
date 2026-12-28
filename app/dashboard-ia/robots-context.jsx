@@ -455,22 +455,20 @@ export function RobotsProvider({ children }) {
         poc: indicators?.poc ?? null,
       });
       // ICT petits trades à côté : seulement si l'AMD principal ne
-      // donne pas de signal ce cycle, killzones, max 2 par jour.
+      // donne pas de signal ce cycle. Décision d'Ariirai le
+      // 2026-12-27 : trades NON limités. Quand une position se
+      // termine, le robot peut reprendre une nouvelle position si
+      // un nouveau setup ICT/AMD valide se présente. Les sécurités
+      // qui restent : une seule position par symbole côté
+      // exécuteur, anti-doublon du même signal, order flow,
+      // Sniper Entry, Risk Guardian et limites de perte exécuteur.
       if (goldInfo.signal === "NO_TRADE") {
         const ict = evaluateIctGoldPetitTrade({ candlesM5, price: priceData.price });
-        const jour = new Date().toISOString().slice(0, 10);
-        if (ictJourRef.current.date !== jour) ictJourRef.current = { date: jour, count: 0 };
-        if ((ict.signal === "BUY" || ict.signal === "SELL") && ictJourRef.current.count < 2) {
+        if (ict.signal === "BUY" || ict.signal === "SELL") {
           goldInfo = ict;
-        } else if (ict.signal === "BUY" || ict.signal === "SELL") {
-          goldInfo = { ...goldInfo, reason: `${goldInfo.reason} ICT : limite de 2 petits trades du jour atteinte.` };
         } else {
           goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${ict.reason}` };
         }
-      }
-      if ((goldInfo.signal === "BUY" || goldInfo.signal === "SELL") && !goldInfo.ictPetitTrade && amdSessionRef.current === goldInfo.sessionCle) {
-        goldInfo = { ...goldInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null,
-          reason: `AMD ${goldInfo.session} : un trade déjà pris cette session, on attend la prochaine.` };
       }
 
       // Order Flow + Volume Profile : analyse propre, prise en compte
@@ -534,8 +532,6 @@ export function RobotsProvider({ children }) {
       });
 
       if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
-        if (goldInfo.ictPetitTrade) ictJourRef.current.count += 1;
-        else amdSessionRef.current = goldInfo.sessionCle;
         await envoyerSignalValide({
           source: goldInfo.ictPetitTrade ? "ICT GOLD PETIT TRADE" : "AMD + ICT GOLD",
           symbol: "XAUUSD",
