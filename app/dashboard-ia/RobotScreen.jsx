@@ -22,7 +22,7 @@ const LIBELLES = {
   XAUUSD: {
     titre: "Robot Or — XAUUSD",
     badge: "XAUUSD → AMD + ICT GOLD",
-    strategie: "📈 AMD + ICT GOLD (Accumulation · Manipulation · Distribution · Order Block · Premium/Discount — Londres & New York)",
+    strategie: "📈 AMD + ICT GOLD (Accumulation · Manipulation · Distribution · Order Block · Premium/Discount — Londres 22h Tahiti & New York 4h30 Tahiti)",
     attente: "Lance le cycle pour analyser XAUUSD.",
     radar: "GOLD LIVE",
     radarSous: "AMD",
