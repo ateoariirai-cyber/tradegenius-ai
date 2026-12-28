@@ -299,7 +299,7 @@ export function RobotsProvider({ children }) {
       stop_loss: sig.sl,
       take_profit: sig.tp,
       status: "VALIDATED",
-      commentaire_ia: `Auto-validé par ${sig.source} — ${sig.symbol} ${sig.signal} à ${sig.price}`,
+      commentaire_ia: `Auto-validé par ${sig.source} — ${sig.symbol} ${sig.signal} à ${sig.price} SCORE_PCT=${sig.scorePct != null ? Math.round(sig.scorePct) : ""}`,
     }]);
     if (error) throw error;
     lastSignalKeyRef.current[sig.symbol] = signalKey;
@@ -382,11 +382,11 @@ export function RobotsProvider({ children }) {
 
   // Veto Risk Guardian réel (solde, perte du jour, pertes
   // consécutives), sauf si son interrupteur est coupé à l'écran.
-  const vetoRisque = useCallback(async () => {
+  const vetoRisque = useCallback(async (scorePct = null) => {
     if (controlsRef.current.risk_guardian === false) {
       return { approved: true, reason: "Risk Guardian coupé par son interrupteur." };
     }
-    return checkRiskGuardianVeto(balanceRef.current);
+    return checkRiskGuardianVeto(balanceRef.current, undefined, { scorePct });
   }, []);
 
   // ---- Cycle du robot Or (stratégie actuelle, inchangée) ----
@@ -496,7 +496,8 @@ export function RobotsProvider({ children }) {
       }
 
       // Veto commun réel : Risk Guardian vérifie solde et pertes.
-      const risque = await vetoRisque();
+      const scorePctOr = goldInfo.score == null ? null : goldInfo.ictPetitTrade ? goldInfo.score : (goldInfo.score / 125) * 100;
+      const risque = await vetoRisque(scorePctOr);
       const veto = !risque.approved || goldInfo.signal === "NO_TRADE";
 
       patchRobot(ROBOT_OR, {
@@ -539,6 +540,7 @@ export function RobotsProvider({ children }) {
           price: goldInfo.entry,
           sl: goldInfo.sl,
           tp: goldInfo.tp,
+          scorePct: scorePctOr,
         });
       }
     } catch (err) {
@@ -597,7 +599,7 @@ export function RobotsProvider({ children }) {
         btcInfo = { ...btcInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: validationBtc.report };
       }
       const newsBtc = checkNews();
-      const risque = await vetoRisque();
+      const risque = await vetoRisque(btcInfo.score ?? null);
       const veto = !risque.approved || newsBtc.blocked || btcInfo.signal === "NO_TRADE";
       const phase = btcInfo.phase || "--";
       ecrireRapportsBtc({
@@ -637,6 +639,7 @@ export function RobotsProvider({ children }) {
           price: btcInfo.entry ?? priceData.price,
           sl: btcInfo.sl ?? null,
           tp: btcInfo.tp ?? null,
+          scorePct: btcInfo.score ?? null,
         });
       }
     } catch (err) {
