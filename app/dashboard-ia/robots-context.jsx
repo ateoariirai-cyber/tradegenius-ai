@@ -108,6 +108,11 @@ export function RobotsProvider({ children }) {
   // Commun aux deux robots.
   const [xmBalance, setXmBalance] = useState(null);
   const [agentControls, setAgentControls] = useState({});
+  // Rapports des 9 agents en direct, par robot. La table
+  // agent_reports n'existe pas dans Supabase (vérifié le
+  // 2026-12-27) : l'écran lit donc ces rapports en mémoire,
+  // mis à jour à chaque cycle, au lieu d'attendre la base.
+  const [rapportsAgents, setRapportsAgents] = useState({ XAUUSD: {}, BTCUSD: {} });
 
   // Miroirs en ref pour les minuteurs (évite de relancer les intervalles).
   const controlsRef = useRef(agentControls);
@@ -314,6 +319,14 @@ export function RobotsProvider({ children }) {
       ["trailing_stop", "Trailing Stop", { status: "idle", report: "Non branché côté site : gestion des positions sur le PC/MT5." }],
       ["sniper_entry", "Sniper Entry", { status: "idle", report: "Validation finale non branchée dans le cycle live." }],
     ];
+    const heure = new Date().toISOString();
+    setRapportsAgents((prev) => {
+      const maj = { ...prev[sym] };
+      for (const [id, nom, info] of lignes) {
+        if (info) maj[id] = { agent_id: id, agent_name: nom, symbol: sym, status: info.status, report: info.report, cree_le: heure };
+      }
+      return { ...prev, [sym]: maj };
+    });
     for (const [id, nom, info] of lignes) {
       if (info) await ecrireRapportAgent(id, nom, sym, info.status, info.report);
     }
@@ -589,6 +602,7 @@ export function RobotsProvider({ children }) {
     goldPaused,
     xmBalance,
     agentControls,
+    rapportsAgents,
     chargerCapital,
     toggleAgent,
     setAuto,

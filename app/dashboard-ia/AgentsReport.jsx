@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { supabase } from "../../lib/supabase";
+import { useRobots } from "./robots-context";
 
 const AGENTS_META = [
   { id: "risk_guardian", step: "0️⃣", name: "Risk Guardian", role: "Veto absolu" },
@@ -18,6 +19,7 @@ const AGENTS_META = [
 // Rapports filtrés par robot : chaque écran ne voit que les rapports
 // de son symbole, un rapport BTC n'écrase plus celui de l'Or.
 export default function AgentsReport({ symbol }) {
+  const { rapportsAgents } = useRobots();
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -76,6 +78,11 @@ export default function AgentsReport({ symbol }) {
   for (const r of reports) {
     if (!lastByAgent[r.agent_id]) lastByAgent[r.agent_id] = r;
   }
+  // Rapports en direct du cycle en cours : ils priment sur la base
+  // (la table agent_reports n'existe pas encore dans Supabase).
+  const directs = (symbol && rapportsAgents[symbol]) || {};
+  for (const [id, r] of Object.entries(directs)) lastByAgent[id] = r;
+  const aDesRapportsDirects = Object.keys(directs).length > 0;
 
   return (
     <section className="dia-panel" style={{ marginBottom: 12, borderColor: "rgba(94,231,255,0.45)" }}>
@@ -126,9 +133,14 @@ export default function AgentsReport({ symbol }) {
       </table>
 
       {loading && <div style={{ fontSize: 11, color: "#6f9cc4", marginTop: 6 }}>Chargement...</div>}
-      {erreurLecture && (
+      {erreurLecture && !aDesRapportsDirects && (
         <div style={{ fontSize: 11, color: "#ff8fab", marginTop: 6 }}>
           Rapports illisibles dans Supabase : {erreurLecture}
+        </div>
+      )}
+      {erreurLecture && aDesRapportsDirects && (
+        <div style={{ fontSize: 11, color: "#6f9cc4", marginTop: 6 }}>
+          Rapports en direct du cycle (historique Supabase non disponible).
         </div>
       )}
     </section>
