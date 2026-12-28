@@ -33,7 +33,7 @@ import { fetchMarketPrice, fetchHistoricalData } from "../../lib/data-engine";
 import { calculateAllIndicators } from "../../lib/indicators-engine";
 import { evaluateBtcTrend } from "../../lib/btc-trend-strategy";
 import { fetchXauPrice, fetchXauHistorical } from "../../lib/xau-data";
-import { evaluateAmdGold } from "../../lib/amd-strategy";
+import { evaluateAmdGold, evaluateIctGoldPetitTrade } from "../../lib/amd-strategy";
 import { analyserOrderFlowProfile, fluxConfirmeSignal } from "../../lib/orderflow-profile";
 import { checkRiskGuardianVeto } from "../../lib/risk-engine";
 import { checkNews } from "../../lib/news-intelligence-agent";
@@ -126,6 +126,7 @@ export function RobotsProvider({ children }) {
   const lastSignalKeyRef = useRef({ XAUUSD: null, BTCUSD: null });
   // AMD : un seul trade par session (Londres puis New York).
   const amdSessionRef = useRef(null);
+  const ictJourRef = useRef({ date: null, count: 0 });
 
   useEffect(() => { controlsRef.current = agentControls; }, [agentControls]);
   useEffect(() => { balanceRef.current = xmBalance; }, [xmBalance]);
@@ -453,7 +454,19 @@ export function RobotsProvider({ children }) {
         vwap: indicators?.vwap ?? null,
         poc: indicators?.poc ?? null,
       });
-      if ((goldInfo.signal === "BUY" || goldInfo.signal === "SELL") && amdSessionRef.current === goldInfo.sessionCle) {
+      // ICT petits trades à côté : seulement si l'AMD principal ne
+      // donne pas de signal ce cycle, killzones, max 2 par jour.
+      if (goldInfo.signal === "NO_TRADE") {
+        const ict = evaluateIctGoldPetitTrade({ candlesM5, price: priceData.price });
+        const jour = new Date().toISOString().slice(0, 10);
+        if (ictJourRef.current.date !== jour) ictJourRef.current = { date: jour, count: 0 };
+        if ((ict.signal === "BUY" || ict.signal === "SELL") && ictJourRef.current.count < 2) {
+          goldInfo = ict;
+        } else if (ict.signal === "BUY" || ict.signal === "SELL") {
+          goldInfo = { ...goldInfo, reason: `${goldInfo.reason} ICT : limite de 2 petits trades du jour atteinte.` };
+        }
+      }
+      if ((goldInfo.signal === "BUY" || goldInfo.signal === "SELL") && !goldInfo.ictPetitTrade && amdSessionRef.current === goldInfo.sessionCle) {
         goldInfo = { ...goldInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null,
           reason: `AMD ${goldInfo.session} : un trade déjà pris cette session, on attend la prochaine.` };
       }
@@ -490,9 +503,9 @@ export function RobotsProvider({ children }) {
         dataSource: `${priceData.source || "XM"} — ${priceData.status}`,
         strategyInfo: goldInfo,
         decision: {
-          action: goldInfo.signal === "NO_TRADE" ? "NO_TRADE" : `AMD+ICT ${goldInfo.signal}`,
+          action: goldInfo.signal === "NO_TRADE" ? "NO_TRADE" : goldInfo.ictPetitTrade ? `ICT ${goldInfo.signal}` : `AMD+ICT ${goldInfo.signal}`,
           risk: "<= 0.50%",
-          confidence: goldInfo.score != null ? `Score AMD+ICT ${goldInfo.score}/125` : `Phase ${goldInfo.phase || "--"}`,
+          confidence: goldInfo.score != null ? goldInfo.ictPetitTrade ? `Score ICT ${goldInfo.score}/100` : `Score AMD+ICT ${goldInfo.score}/125` : `Phase ${goldInfo.phase || "--"}`,
           veto,
         },
         cycle: {
@@ -519,9 +532,10 @@ export function RobotsProvider({ children }) {
       });
 
       if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
-        amdSessionRef.current = goldInfo.sessionCle;
+        if (goldInfo.ictPetitTrade) ictJourRef.current.count += 1;
+        else amdSessionRef.current = goldInfo.sessionCle;
         await envoyerSignalValide({
-          source: "AMD + ICT GOLD",
+          source: goldInfo.ictPetitTrade ? "ICT GOLD PETIT TRADE" : "AMD + ICT GOLD",
           symbol: "XAUUSD",
           signal: goldInfo.signal,
           price: goldInfo.entry,
