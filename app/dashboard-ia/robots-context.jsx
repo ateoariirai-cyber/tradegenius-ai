@@ -307,10 +307,29 @@ export function RobotsProvider({ children }) {
 
   const agentArrete = useCallback((id) => controlsRef.current[id] === false, []);
 
+  // Sniper Entry : validation finale côté site avant l'envoi du
+  // signal (la validation d'exécution BVS + exécuteur reste sur le
+  // PC). Entrée, stop et objectif cohérents, ratio >= 1:1,5, prix
+  // d'entrée proche du prix réel. Sinon le signal est bloqué.
+  const validationSniper = useCallback((info, prixReel) => {
+    if (info.signal !== "BUY" && info.signal !== "SELL") {
+      return { ok: true, report: `En attente : pas de signal à valider (${info.phase || "observation"}).` };
+    }
+    const { entry, sl, tp } = info;
+    if (![entry, sl, tp].every((x) => Number.isFinite(x) && x > 0)) {
+      return { ok: false, report: "Signal bloqué : entrée, stop ou objectif manquant." };
+    }
+    const sensOk = info.signal === "BUY" ? sl < entry && tp > entry : sl > entry && tp < entry;
+    if (!sensOk) return { ok: false, report: `Signal ${info.signal} bloqué : stop/objectif du mauvais côté de l'entrée.` };
+    const rr = Math.abs(tp - entry) / Math.abs(entry - sl);
+    if (rr < 1.5) return { ok: false, report: `Signal ${info.signal} bloqué : ratio 1:${rr.toFixed(2)} < 1:1,5.` };
+    const ecart = Math.abs(entry - prixReel) / prixReel;
+    if (ecart > 0.005) return { ok: false, report: `Signal ${info.signal} bloqué : entrée ${entry} trop loin du prix réel ${prixReel}.` };
+    return { ok: true, report: `Validation finale OK : ${info.signal} entrée ${entry}, SL ${sl}, TP ${tp}, ratio 1:${rr.toFixed(1)}. BVS + exécuteur sur le PC gardent le dernier mot.` };
+  }, []);
+
   // Rapports des 9 agents : chaque agent dit ce qu'il a réellement
-  // fait dans ce cycle. Market Intel, Trailing Stop et Sniper Entry
-  // ne sont pas branchés dans les cycles live : ils le déclarent au
-  // lieu de recopier la raison de la stratégie.
+  // fait dans ce cycle.
   const ecrireRapportsAgents = useCallback(async (sym, infos) => {
     const lignes = [
       ["risk_guardian", "Risk Guardian", infos.risk],
@@ -318,10 +337,10 @@ export function RobotsProvider({ children }) {
       ["news_intelligence", "News Intelligence", infos.news],
       ["liquidity_hunter", "Liquidity Hunter", infos.liquidity],
       ["volume_sniper", "Volume Sniper", infos.volume],
-      ["market_intel", "Market Intel + Technical", { status: "idle", report: "Non branché dans le cycle live (texte IA seulement sur la page test)." }],
+      ["market_intel", "Market Intel + Technical", infos.market || { status: "idle", report: "Pas de lecture technique ce cycle." }],
       ["order_flow", "Order Flow / Stratégie", infos.strategie],
-      ["trailing_stop", "Trailing Stop", { status: "idle", report: "Non branché côté site : gestion des positions sur le PC/MT5." }],
-      ["sniper_entry", "Sniper Entry", { status: "idle", report: "Validation finale non branchée dans le cycle live." }],
+      ["trailing_stop", "Trailing Stop", infos.trailing || { status: "idle", report: "Gestion des positions par position_manager.py sur le PC/MT5 (break-even 1R, trailing dès 1,3R)." }],
+      ["sniper_entry", "Sniper Entry", infos.sniper || { status: "idle", report: "En attente d'un signal à valider." }],
     ];
     const heure = new Date().toISOString();
     setRapportsAgents((prev) => {
@@ -431,6 +450,14 @@ export function RobotsProvider({ children }) {
         }
       }
 
+      // Sniper Entry : validation finale avant envoi du signal.
+      const sniperOr = agentArrete("sniper_entry")
+        ? { ok: false, report: "Sniper Entry coupé par son interrupteur : signal bloqué." }
+        : validationSniper(goldInfo, priceData.price);
+      if (!sniperOr.ok && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
+        goldInfo = { ...goldInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: sniperOr.report };
+      }
+
       // Veto commun réel : Risk Guardian vérifie solde et pertes.
       const risque = await vetoRisque();
       const veto = !risque.approved || goldInfo.signal === "NO_TRADE";
@@ -462,6 +489,9 @@ export function RobotsProvider({ children }) {
         strategie: flux.ok
           ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow : ${flux.raison} | Stratégie : ${goldInfo.reason}` }
           : { status: "idle", report: `${flux.raison} | Stratégie : ${goldInfo.reason}` },
+        market: { status: "ok", report: `Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, RSI H1 ${indicators?.rsi14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc}.` },
+        trailing: { status: "idle", report: "Gestion des positions par position_manager.py sur le PC/MT5 : break-even à 1R, trailing dès 1,3R à 0,8R. Le site ne déplace pas les stops." },
+        sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: sniperOr.report },
       });
 
       if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
@@ -481,7 +511,7 @@ export function RobotsProvider({ children }) {
       busyRef.current.XAUUSD = false;
       patchRobot(ROBOT_OR, { running: false });
     }
-  }, [patchRobot, envoyerSignalValide, ecrireRapportsAgents, agentArrete, vetoRisque]);
+  }, [patchRobot, envoyerSignalValide, ecrireRapportsAgents, agentArrete, vetoRisque, validationSniper]);
 
   // ---- Cycle du robot BTC (stratégie actuelle, inchangée) ----
   const runBtcStrategy = useCallback(async (isAuto = false) => {
@@ -531,10 +561,18 @@ export function RobotsProvider({ children }) {
 
       // Stratégie BTC propre : Tendance H4, Cassure H1, Retest M15.
       // L'AMD reste réservée à l'Or.
-      const btcInfo = evaluateBtcTrend({
+      let btcInfo = evaluateBtcTrend({
         candles4h, candles1h, candlesM15, candlesM5,
         price: priceData.price,
       });
+
+      // Sniper Entry : validation finale avant envoi du signal.
+      const sniperBtc = agentArrete("sniper_entry")
+        ? { ok: false, report: "Sniper Entry coupé par son interrupteur : signal bloqué." }
+        : validationSniper(btcInfo, priceData.price);
+      if (!sniperBtc.ok && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
+        btcInfo = { ...btcInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: sniperBtc.report };
+      }
 
       const risque = await vetoRisque();
       const veto = !risque.approved || btcInfo.signal === "NO_TRADE";
@@ -562,6 +600,9 @@ export function RobotsProvider({ children }) {
         liquidity: { status: "idle", report: "Agent Or uniquement : ne lit pas le BTC." },
         volume: { status: "idle", report: "Agent Or uniquement : ne lit pas le BTC." },
         strategie: { status: btcInfo.signal === "NO_TRADE" ? "idle" : "ok", report: btcInfo.reason },
+        market: { status: "ok", report: `Lecture technique BTC : régime H4 ${btcInfo.regime ? btcInfo.regime.toLowerCase() : "--"}, phase ${btcInfo.phase || "--"}${btcInfo.niveau ? `, niveau ${Number(btcInfo.niveau).toFixed(0)}` : ""}.` },
+        trailing: { status: "idle", report: "Gestion des positions par position_manager.py sur le PC/MT5 : break-even à 1R, trailing dès 1,3R à 0,8R. Le site ne déplace pas les stops." },
+        sniper: { status: sniperBtc.ok && btcInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: sniperBtc.report },
       });
 
       if (!veto && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
@@ -580,7 +621,7 @@ export function RobotsProvider({ children }) {
       busyRef.current.BTCUSD = false;
       patchRobot(ROBOT_BTC, { running: false });
     }
-  }, [patchRobot, envoyerSignalValide, ecrireRapportsAgents, agentArrete, vetoRisque]);
+  }, [patchRobot, envoyerSignalValide, ecrireRapportsAgents, agentArrete, vetoRisque, validationSniper]);
 
   const runRobot = useCallback((symbol, isAuto = false) => {
     if (symbol === ROBOT_OR) return runGoldStrategy(isAuto);
