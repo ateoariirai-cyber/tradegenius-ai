@@ -11,6 +11,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRobots, ROBOT_OR, ROBOT_SWITCH } from "./robots-context";
 import AgentsReport from "./AgentsReport";
+import BtcAgentsReport from "./BtcAgentsReport";
 import GoldFlowProfile from "./GoldFlowProfile";
 
 // Graphique chargé uniquement côté client : lightweight-charts touche
@@ -212,7 +213,7 @@ export default function RobotScreen({ symbol }) {
 
       {/* Les 9 agents servent uniquement l'Or (décision d'Ariirai,
           2026-12-27). Le robot BTC n'a pas de tableau d'agents. */}
-      {estOr && <AgentsReport symbol={symbol} />}
+      {estOr ? <AgentsReport symbol={symbol} /> : <BtcAgentsReport />}
 
       <section className="dia-panel" style={{ marginBottom: 12, borderColor: "rgba(94,231,255,0.45)" }}>
         <div className="dia-panel-header">

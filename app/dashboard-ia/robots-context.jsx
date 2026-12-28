@@ -355,6 +355,30 @@ export function RobotsProvider({ children }) {
     }
   }, [ecrireRapportAgent]);
 
+  // Les 9 agents BTC, séparés des 9 agents de l'Or : rapports en
+  // direct uniquement (pas d'écriture dans la table des agents Or).
+  const ecrireRapportsBtc = useCallback((infos) => {
+    const lignes = [
+      ["btc_risk", "Risk BTC", infos.risk],
+      ["btc_data", "Data Binance", infos.data],
+      ["btc_news", "News BTC", infos.news],
+      ["btc_regime", "Régime H4", infos.regime],
+      ["btc_niveau", "Niveau / Consolidation", infos.niveau],
+      ["btc_volume", "Volume Cassure", infos.volume],
+      ["btc_retest", "Retest M15", infos.retest],
+      ["btc_validation", "Validation Finale BTC", infos.validation],
+      ["btc_trailing", "Trailing BTC", infos.trailing],
+    ];
+    const heure = new Date().toISOString();
+    setRapportsAgents((prev) => {
+      const maj = {};
+      for (const [id, nom, info] of lignes) {
+        if (info) maj[id] = { agent_id: id, agent_name: nom, symbol: "BTCUSD", status: info.status, report: info.report, cree_le: heure };
+      }
+      return { ...prev, BTCUSD: maj };
+    });
+  }, []);
+
   // Veto Risk Guardian réel (solde, perte du jour, pertes
   // consécutives), sauf si son interrupteur est coupé à l'écran.
   const vetoRisque = useCallback(async () => {
@@ -550,13 +574,31 @@ export function RobotsProvider({ children }) {
 
       // Stratégie BTC propre : Tendance H4, Cassure H1, Retest M15.
       // L'AMD reste réservée à l'Or.
-      const btcInfo = evaluateBtcTrend({
+      let btcInfo = evaluateBtcTrend({
         candles4h, candles1h, candlesM15, candlesM5,
         price: priceData.price,
       });
 
+      // Validation finale BTC (agent BTC séparé, pas le Sniper Or).
+      const validationBtc = validationSniper(btcInfo, priceData.price);
+      if (!validationBtc.ok && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
+        btcInfo = { ...btcInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: validationBtc.report };
+      }
+      const newsBtc = checkNews();
       const risque = await vetoRisque();
-      const veto = !risque.approved || btcInfo.signal === "NO_TRADE";
+      const veto = !risque.approved || newsBtc.blocked || btcInfo.signal === "NO_TRADE";
+      const phase = btcInfo.phase || "--";
+      ecrireRapportsBtc({
+        risk: { status: risque.approved ? "ok" : "veto", report: risque.reason },
+        data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}` },
+        news: { status: newsBtc.blocked ? "veto" : "idle", report: newsBtc.reason },
+        regime: { status: btcInfo.regime && btcInfo.regime !== "NEUTRE" ? "ok" : "idle", report: `Régime H4 ${btcInfo.regime ? btcInfo.regime.toLowerCase() : "--"} : ${btcInfo.regime === "HAUSSIER" ? "achats seulement" : btcInfo.regime === "BAISSIER" ? "ventes seulement" : "pas de tendance, pas de trade"}.` },
+        niveau: { status: btcInfo.niveau ? "ok" : "idle", report: btcInfo.niveau ? `Niveau H1 ${Number(btcInfo.niveau).toFixed(0)} touché ${btcInfo.touches || "--"} fois.` : "En attente d'une consolidation contre un niveau net." },
+        volume: { status: ["Cassure", "Retest"].includes(phase) ? "ok" : "idle", report: phase === "Retest" || btcInfo.signal !== "NO_TRADE" ? "Cassure H1 confirmée, on surveille le retest." : "En attente d'une clôture H1 au-delà du niveau avec volume." },
+        retest: { status: btcInfo.signal === "NO_TRADE" ? "idle" : "ok", report: btcInfo.reason },
+        validation: { status: validationBtc.ok && btcInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: validationBtc.report },
+        trailing: { status: "idle", report: "Gestion des positions par position_manager.py sur le PC/MT5 : break-even à 1R, trailing dès 1,3R à 0,8R." },
+      });
 
       patchRobot(ROBOT_BTC, {
         dataSource: `${priceData.source || "Binance"} — ${priceData.status}`,
@@ -591,7 +633,7 @@ export function RobotsProvider({ children }) {
       busyRef.current.BTCUSD = false;
       patchRobot(ROBOT_BTC, { running: false });
     }
-  }, [patchRobot, envoyerSignalValide, ecrireRapportsAgents, agentArrete, vetoRisque, validationSniper]);
+  }, [patchRobot, envoyerSignalValide, vetoRisque, validationSniper, ecrireRapportsBtc]);
 
   const runRobot = useCallback((symbol, isAuto = false) => {
     if (symbol === ROBOT_OR) return runGoldStrategy(isAuto);

@@ -1,0 +1,53 @@
+"use client";
+
+// Les 9 agents du BTC, séparés des 9 agents de l'Or
+// (décision d'Ariirai, 2026-12-27). Rapports en direct du cycle BTC.
+
+import React from "react";
+import { useRobots } from "./robots-context";
+
+const AGENTS_BTC = [
+  { id: "btc_risk", step: "0️⃣", name: "Risk BTC", role: "Veto capital commun" },
+  { id: "btc_data", step: "0.5️⃣", name: "Data Binance", role: "Données LIVE" },
+  { id: "btc_news", step: "1️⃣", name: "News BTC", role: "Annonces USD" },
+  { id: "btc_regime", step: "2️⃣", name: "Régime H4", role: "Hausse / baisse / neutre" },
+  { id: "btc_niveau", step: "3️⃣", name: "Niveau / Consolidation", role: "Support / résistance H1" },
+  { id: "btc_volume", step: "4️⃣", name: "Volume Cassure", role: "Cassure confirmée" },
+  { id: "btc_retest", step: "5️⃣", name: "Retest M15", role: "BUY / SELL / NO_TRADE" },
+  { id: "btc_validation", step: "6️⃣", name: "Validation Finale BTC", role: "Entrée, SL, TP, ratio" },
+  { id: "btc_trailing", step: "7️⃣", name: "Trailing BTC", role: "Break-even + trailing (PC)" },
+];
+
+export default function BtcAgentsReport() {
+  const { rapportsAgents } = useRobots();
+  const rapports = rapportsAgents?.BTCUSD || {};
+  return (
+    <section className="dia-panel" style={{ marginBottom: 12 }}>
+      <div className="dia-panel-header">
+        <span className="dia-panel-title">🤖 Les 9 Agents BTC (séparés de l'Or)</span>
+        <span className="dia-count-badge">{AGENTS_BTC.length}</span>
+      </div>
+      <div className="dia-agents-list">
+        {AGENTS_BTC.map((agent) => {
+          const r = rapports[agent.id];
+          const statut = r?.status || "idle";
+          const couleur = statut === "ok" ? "#00e6a8" : statut === "veto" ? "#ff4d6d" : "#8a93a6";
+          return (
+            <div key={agent.id} className="dia-agent-card">
+              <div className="dia-agent-head">
+                <span className="dia-agent-step">{agent.step}</span>
+                <span className="dia-agent-name">{agent.name}</span>
+                <span className="dia-dot" style={{ background: couleur, boxShadow: `0 0 8px ${couleur}` }} />
+              </div>
+              <div className="dia-agent-role">{agent.role}</div>
+              <div className="dia-agent-msg">{r?.report || "Aucun rapport — lance le cycle BTC."}</div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="dia-agent-msg" style={{ marginTop: 8 }}>
+        Rapports en direct du cycle BTC. Les 9 agents de l'Or ne servent pas le BTC.
+      </div>
+    </section>
+  );
+}
