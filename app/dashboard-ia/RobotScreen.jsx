@@ -21,8 +21,8 @@ const RealTimeChart = dynamic(() => import("./RealTimeChart"), { ssr: false });
 const LIBELLES = {
   XAUUSD: {
     titre: "Robot Or — XAUUSD",
-    badge: "XAUUSD → AMD GOLD",
-    strategie: "📈 AMD GOLD (Accumulation · Manipulation · Distribution — Londres & New York)",
+    badge: "XAUUSD → AMD + ICT GOLD",
+    strategie: "📈 AMD + ICT GOLD (Accumulation · Manipulation · Distribution · Order Block · Premium/Discount — Londres & New York)",
     attente: "Lance le cycle pour analyser XAUUSD.",
     radar: "GOLD LIVE",
     radarSous: "AMD",

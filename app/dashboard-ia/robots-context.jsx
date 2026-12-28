@@ -490,9 +490,9 @@ export function RobotsProvider({ children }) {
         dataSource: `${priceData.source || "XM"} — ${priceData.status}`,
         strategyInfo: goldInfo,
         decision: {
-          action: goldInfo.signal === "NO_TRADE" ? "NO_TRADE" : `AMD ${goldInfo.signal}`,
+          action: goldInfo.signal === "NO_TRADE" ? "NO_TRADE" : `AMD+ICT ${goldInfo.signal}`,
           risk: "<= 0.50%",
-          confidence: goldInfo.score != null ? `Score AMD ${goldInfo.score}/90` : `Phase ${goldInfo.phase || "--"}`,
+          confidence: goldInfo.score != null ? `Score AMD+ICT ${goldInfo.score}/125` : `Phase ${goldInfo.phase || "--"}`,
           veto,
         },
         cycle: {
@@ -521,7 +521,7 @@ export function RobotsProvider({ children }) {
       if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
         amdSessionRef.current = goldInfo.sessionCle;
         await envoyerSignalValide({
-          source: "AMD GOLD",
+          source: "AMD + ICT GOLD",
           symbol: "XAUUSD",
           signal: goldInfo.signal,
           price: goldInfo.entry,
