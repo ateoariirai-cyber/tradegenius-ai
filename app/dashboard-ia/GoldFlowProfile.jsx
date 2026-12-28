@@ -48,16 +48,16 @@ export default function GoldFlowProfile({ symbol = "XAUUSD" }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div className="dia-panel">
-        <div className="dia-panel-title">Gold Flow — CVD / Delta (M5)</div>
+        <div className="dia-panel-title">Gold Flow — CVD / Delta estimé — XM (M5)</div>
         <div className="dia-subchart" style={{ padding: 10, fontSize: 12, color: "#9fc3e0" }}>
-          <div>CVD cumulé : <strong style={{ color: lastCvd >= 0 ? "#00e6a8" : "#ff4d6d" }}>{lastCvd.toFixed(0)}</strong></div>
+          <div>CVD cumulé estimé : <strong style={{ color: lastCvd >= 0 ? "#00e6a8" : "#ff4d6d" }}>{lastCvd.toFixed(0)}</strong></div>
           <div>Delta récent (12 bougies) : <strong style={{ color: deltaNow >= 0 ? "#00e6a8" : "#ff4d6d" }}>{deltaNow.toFixed(0)}</strong></div>
           <div>Bougies analysées : <strong>{candles.length}</strong></div>
         </div>
       </div>
 
       <div className="dia-panel">
-        <div className="dia-panel-title">Volume Profile — POC / Value Area</div>
+        <div className="dia-panel-title">Volume Profile estimé — XM — POC / Value Area</div>
         <div className="dia-subchart" style={{ padding: 10, fontSize: 12, color: "#9fc3e0" }}>
           <div>POC : <strong style={{ color: "#5ee7ff" }}>{poc ?? "—"}</strong></div>
           <div>Value Area : <strong style={{ color: "#5ee7ff" }}>{vaLow ?? "—"} → {vaHigh ?? "—"}</strong></div>

@@ -410,3 +410,28 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ===== Order Flow (capture « 5 ORDERFLOW TOOLS ») ===== */
+.dia-of-panel { background: #000; margin-bottom: 12px; }
+.dia-of-svg { width: 100%; height: auto; display: block; background: #000; border-radius: 8px; }
+.dia-of-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.dia-of-card { background: rgba(10, 18, 38, 0.9); border: 1px solid rgba(168, 85, 247, 0.4); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 3px; color: #9fc3e0; font-size: 11px; }
+.dia-of-card strong { color: #e6f4ff; font-size: 18px; }
+.dia-of-scorebar { height: 7px; background: rgba(255,255,255,0.12); border-radius: 99px; overflow: hidden; }
+.dia-of-scorebar > div { height: 100%; background: linear-gradient(90deg, #a855f7, #22ff88); }
+.dia-of-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.dia-of-sub { background: rgba(10, 18, 38, 0.75); border: 1px solid rgba(94, 231, 255, 0.22); border-radius: 10px; padding: 10px; min-width: 0; }
+.dia-of-subtitle { color: #e6f4ff; font-size: 12px; font-weight: 700; margin-bottom: 8px; }
+.dia-of-table { width: 100%; border-collapse: collapse; font-size: 11px; color: #dceeff; }
+.dia-of-table th, .dia-of-table td { text-align: right; padding: 3px 4px; border-bottom: 1px solid rgba(255,255,255,0.07); }
+.dia-of-table th:first-child, .dia-of-table td:first-child { text-align: left; }
+.dia-of-empty { color: #9fc3e0; font-size: 12px; padding: 10px 2px; }
+.dia-of-note { display: block; color: #6f9cc4; font-size: 10px; margin-top: 8px; }
+.dia-of-heat-row { display: grid; grid-template-columns: 74px 1fr 52px; align-items: center; gap: 6px; font-size: 10px; color: #dceeff; margin: 2px 0; }
+.dia-of-heat-bar { height: 9px; border-radius: 3px; min-width: 2px; }
+.dia-of-heat-bar.ask { background: rgba(168, 85, 247, 0.85); }
+.dia-of-heat-bar.bid { background: rgba(34, 255, 136, 0.8); }
+@media (max-width: 850px) {
+  .dia-of-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dia-of-grid { grid-template-columns: 1fr; }
+}

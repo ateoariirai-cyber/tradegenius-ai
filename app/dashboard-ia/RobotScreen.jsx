@@ -7,16 +7,11 @@
 // quitter cet écran n'arrête pas l'autre robot.
 
 import React, { useEffect, useState } from "react";
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRobots, ROBOT_OR, ROBOT_SWITCH } from "./robots-context";
 import AgentsReport from "./AgentsReport";
 import BtcAgentsReport from "./BtcAgentsReport";
-import GoldFlowProfile from "./GoldFlowProfile";
-
-// Graphique chargé uniquement côté client : lightweight-charts touche
-// window/document, ce qui peut planter le pré-rendu serveur du build.
-const RealTimeChart = dynamic(() => import("./RealTimeChart"), { ssr: false });
+import OrderFlowChart from "./OrderFlowChart";
 
 const LIBELLES = {
   XAUUSD: {
@@ -315,17 +310,10 @@ export default function RobotScreen({ symbol }) {
         </aside>
 
         <main className="dia-center">
-          <div className="dia-panel dia-chart-panel">
-            <div className="dia-panel-header">
-              <span className="dia-panel-title">{symbol} — Graphique temps réel</span>
-              <span className="dia-price-tag">{robot.livePrice ? robot.livePrice.toFixed(2) : "--"}</span>
-            </div>
-            <div className="dia-chart-box" style={{ height: 300 }}>
-              <RealTimeChart symbol={symbol} timeframe="1m" height={300} />
-            </div>
-          </div>
-
-          {estOr && <GoldFlowProfile symbol={symbol} />}
+          {/* Graphique Order Flow : BTC réel Binance, Or estimé XM.
+              Affichage/confirmation seulement, les cycles et les
+              9 agents de chaque robot restent inchangés. */}
+          <OrderFlowChart symbol={symbol} info={info} livePrice={robot.livePrice} />
 
           <div className="dia-panel">
             <div className="dia-panel-header">
