@@ -231,7 +231,16 @@ export function RobotsProvider({ children }) {
         const data = await fetchXauPrice();
         if (!stopped && data.price) {
           livePriceRef.current.XAUUSD = data.price;
-          patchRobot(ROBOT_OR, { livePrice: data.price });
+          // Honnête à l'écran : si ce n'est pas du LIVE, la source
+          // affichée dit pourquoi (bougies futures du pont ou
+          // dernière bougie trop vieille), au lieu de laisser
+          // croire à un prix en direct figé sans explication.
+          patchRobot(ROBOT_OR, {
+            livePrice: data.price,
+            dataSource: data.status === "LIVE"
+              ? `${data.source} — LIVE`
+              : `XM ${data.status}${data.diagnostic ? ` — ${data.diagnostic}` : ""}`,
+          });
         }
       } catch (_) {}
     };
@@ -411,7 +420,7 @@ export function RobotsProvider({ children }) {
       const priceData = await fetchXauPrice();
       if (priceData.status !== "LIVE") {
         patchRobot(ROBOT_OR, {
-          strategyInfo: { signal: "NO_TRADE", reason: `XM ${priceData.status}` },
+          strategyInfo: { signal: "NO_TRADE", reason: `XM ${priceData.status}${priceData.diagnostic ? ` — ${priceData.diagnostic}` : ""}` },
           decision: { action: `XM ${priceData.status}`, risk: "<= 0.50%", confidence: "--", veto: true },
         });
         return;
