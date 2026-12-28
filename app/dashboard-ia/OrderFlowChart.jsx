@@ -14,6 +14,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { analyserOrderFlowProfile } from "../../lib/orderflow-profile";
 import { chargerOrderFlowBtc } from "../../lib/btc-orderflow";
+import { chargerProxyOr } from "../../lib/paxg-proxy";
 
 const fmtHeure = (ms) =>
   ms
@@ -68,6 +69,10 @@ async function chargerOrderFlowOr(symbol) {
   // Profil/POC/biais inchangés : calculés sur les 100 dernières bougies
   // comme avant ; seul l'historique affiché du graphique s'allonge.
   const fluxRecent = analyserOrderFlowProfile(candles.slice(-100));
+  // Confirmation proxy or réel (PAXG Binance, vrais trades) : ne lève
+  // jamais, { ok:false } si Binance est muet. Confirmation seulement,
+  // jamais un déclencheur ni un veto.
+  const proxy = await chargerProxyOr();
   return {
     ok: true,
     estime: true,
@@ -79,6 +84,7 @@ async function chargerOrderFlowOr(symbol) {
     vaLow: fluxRecent.vaLow,
     footprint: flux.footprintEstime,
     bigTrades: null, // XM ne donne pas les trades : rien d'inventé
+    proxy, // vrais trades PAXG Binance, étiquetés proxy/confirmation
     heatmap: null, // XM ne donne pas le carnet d'ordres
     biais: fluxRecent.biais,
     fetchedAt: Date.now(),
@@ -547,9 +553,59 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         <div className="dia-of-sub">
           <div className="dia-of-subtitle">Big Trades {estOr ? "— non disponibles sur XM" : "réels — Binance"}</div>
           {estOr ? (
-            <div className="dia-of-empty">
-              XM ne transmet pas les trades individuels : aucun big trade affiché plutôt que des chiffres inventés.
-            </div>
+            <>
+              <div className="dia-of-empty">
+                XM ne transmet pas les trades individuels : aucun big trade XM affiché plutôt que des chiffres inventés.
+              </div>
+              <div className="dia-of-subtitle" style={{ marginTop: 10 }}>
+                Proxy or réel — PAXG Binance (confirmation)
+              </div>
+              {data.proxy?.ok ? (
+                <>
+                  <div className="dia-of-empty">
+                    Sentiment {data.proxy.sentiment} sur 1 h (biais delta{" "}
+                    {data.proxy.biaisPct >= 0 ? "+" : ""}{data.proxy.biaisPct.toFixed(0)} %) ·
+                    CVD 6 h {data.proxy.cvd >= 0 ? "+" : ""}{data.proxy.cvd.toFixed(3)} PAXG ·
+                    delta dernière bougie M5 {data.proxy.deltaDerniere >= 0 ? "+" : ""}
+                    {data.proxy.deltaDerniere.toFixed(3)} PAXG · prix proxy {fmtPrix(data.proxy.prix)} USDT.
+                    Vrais trades du jeton adossé à l'or, confirmation seulement :
+                    le prix de référence du robot reste XM.
+                  </div>
+                  {data.proxy.grosTrades.length ? (
+                    <table className="dia-of-table">
+                      <thead><tr><th>Heure</th><th>Sens</th><th>Prix</th><th>Quantité</th><th>USDT</th></tr></thead>
+                      <tbody>
+                        {data.proxy.grosTrades.map((t, i) => (
+                          <tr key={`${t.time}-${i}`}>
+                            <td>{fmtHeure(t.time)}</td>
+                            <td style={{ color: t.sens === "BUY" ? "#22ff88" : "#c084fc" }}>{t.sens}</td>
+                            <td>{fmtPrix(t.prix)}</td>
+                            <td>{t.qte.toFixed(4)} PAXG</td>
+                            <td>{Math.round(t.notionnel).toLocaleString("fr-FR")}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div className="dia-of-empty">
+                      Aucun gros trade proxy ≥ {data.proxy.seuilGrosTrade.toLocaleString("fr-FR")} USDT dans la fenêtre récente.
+                    </div>
+                  )}
+                  <small className="dia-of-note">
+                    Seuil gros trade proxy : notionnel ≥ {data.proxy.seuilGrosTrade.toLocaleString("fr-FR")} USDT
+                    (liquidité PAXG plus petite que BTC, lib/paxg-proxy.js).
+                    {data.proxy.tradesFenetre
+                      ? ` Basé sur les ${data.proxy.tradesFenetre.count} derniers trades agrégés Binance (${fmtHeure(data.proxy.tradesFenetre.from)} → ${fmtHeure(data.proxy.tradesFenetre.to)}, Polynésie).`
+                      : ""}
+                  </small>
+                </>
+              ) : (
+                <div className="dia-of-empty">
+                  ⚠️ {data.proxy?.raison || "Proxy PAXG Binance indisponible"} : confirmation absente,
+                  le robot continue sur les données XM estimées.
+                </div>
+              )}
+            </>
           ) : data.bigTrades?.length ? (
             <table className="dia-of-table">
               <thead><tr><th>Heure</th><th>Sens</th><th>Prix</th><th>Quantité</th><th>USDT</th></tr></thead>

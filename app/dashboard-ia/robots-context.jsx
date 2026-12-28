@@ -37,6 +37,7 @@ import { evaluateAmdGold, evaluateIctGoldPetitTrade } from "../../lib/amd-strate
 import { analyserOrderFlowProfile, fluxConfirmeSignal } from "../../lib/orderflow-profile";
 import { checkRiskGuardianVeto } from "../../lib/risk-engine";
 import { checkNews } from "../../lib/news-intelligence-agent";
+import { chargerProxyOr, texteProxyOr } from "../../lib/paxg-proxy";
 
 export const ROBOT_OR = "XAUUSD";
 export const ROBOT_BTC = "BTCUSD";
@@ -500,6 +501,12 @@ export function RobotsProvider({ children }) {
         }
       }
 
+      // Confirmation proxy or réel (PAXG Binance, vrais trades) :
+      // mentionnée dans le rapport Order Flow seulement. Ni
+      // déclencheur ni veto, la décision ci-dessus est inchangée.
+      // Ne lève jamais et cache 30 s : ne casse pas le cycle Or.
+      const proxyOr = await chargerProxyOr();
+
       // Fenêtre d'annonce USD à fort impact : aucun trade, même si
       // la stratégie AMD/ICT donne un signal.
       if (news.blocked && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
@@ -550,8 +557,8 @@ export function RobotsProvider({ children }) {
           ? { status: "ok", report: `Volume Profile M5 : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc}` }
           : { status: "idle", report: flux.raison },
         strategie: flux.ok
-          ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow : ${flux.raison} | Stratégie : ${goldInfo.reason}` }
-          : { status: "idle", report: `${flux.raison} | Stratégie : ${goldInfo.reason}` },
+          ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow : ${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` }
+          : { status: "idle", report: `${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` },
         market: { status: "ok", report: `Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, RSI H1 ${indicators?.rsi14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc}.` },
         trailing: { status: "idle", report: "Gestion des positions par position_manager.py sur le PC/MT5 : break-even à 1R, trailing dès 1,3R à 0,8R. Le site ne déplace pas les stops." },
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: sniperOr.report },
