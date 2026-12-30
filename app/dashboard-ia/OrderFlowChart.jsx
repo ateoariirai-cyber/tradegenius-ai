@@ -169,13 +169,20 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const [erreur, setErreur] = useState(null);
   // Timeframe affiché (affichage seulement) ; M5 par défaut.
   const [tf, setTf] = useState("M5");
-  // Vue du graphique façon TradingView : nombre de bougies visibles et
-  // décalage en bougies depuis la fin (0 = direct). Le rafraîchissement
-  // 10 s ne touche pas à cette vue.
-  const [vue, setVue] = useState({ nb: 60, decalage: 0 });
+  // Vue du graphique façon TradingView : nombre de bougies visibles,
+  // décalage en bougies depuis la fin (0 = direct) et échelle de prix
+  // manuelle (haut/bas figés quand Ariirai déplace le graphique vers
+  // le haut/bas ; null = échelle automatique). Le rafraîchissement
+  // 10 s ne touche pas à cette vue : ni recentrage, ni rééchelle.
+  const [vue, setVue] = useState({ nb: 60, decalage: 0, prixHaut: null, prixBas: null });
   const totalRef = useRef(60);
   const svgRef = useRef(null);
   const glisserRef = useRef(null);
+  const pointeursRef = useRef(new Map());
+  const pincementRef = useRef(null);
+  // Échelle de prix affichée au dernier rendu, pour amorcer un
+  // déplacement vertical depuis exactement ce qu'Ariirai voit.
+  const echelleRef = useRef(null);
 
   const zoomer = useCallback((facteur) => {
     setVue((v) => ({
@@ -199,7 +206,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
       };
     });
   }, []);
-  const resetVue = useCallback(() => setVue({ nb: 60, decalage: 0 }), []);
+  const resetVue = useCallback(() => setVue({ nb: 60, decalage: 0, prixHaut: null, prixBas: null }), []);
 
   // Molette : zoomer/dézoomer sans faire défiler la page.
   useEffect(() => {
@@ -227,7 +234,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
 
   const changerTf = useCallback((nouveau) => {
     setTf(nouveau);
-    setVue({ nb: 60, decalage: 0 }); // vue directe sur le nouveau timeframe
+    setVue({ nb: 60, decalage: 0, prixHaut: null, prixBas: null }); // vue directe sur le nouveau timeframe
   }, []);
 
   useEffect(() => {
@@ -270,7 +277,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const finFenetre = toutes.length - decalage;
   const debutFenetre = finFenetre - nbVisible;
   const candles = toutes.slice(debutFenetre, finFenetre);
-  const enDirect = decalage === 0;
+  const enDirect = decalage === 0 && vue.prixHaut == null;
   const decalageMax = Math.max(toutes.length - nbVisible, 0);
   const pasFleche = Math.max(Math.round(nbVisible / 3), 5);
   const W = 920, H = 720; // graphique allongé en hauteur (demande d'Ariirai, 2026-12-28)
@@ -284,11 +291,19 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const haut = Math.max(...candles.map((c) => c.high));
   const bas = Math.min(...candles.map((c) => c.low));
   const marge = (haut - bas) * 0.06 || 1;
-  const yPrix = (p) => yPrix0 + ((haut + marge - p) / (haut - bas + 2 * marge)) * (yPrix1 - yPrix0);
+  // Échelle affichée : automatique (extrêmes visibles + marge) tant
+  // qu'Ariirai n'a pas déplacé le graphique ; manuelle et figée
+  // ensuite, pour que le rafraîchissement 10 s ne fasse pas bouger
+  // la vue (cause du « tout bouge » : l'échelle auto était
+  // recalculée à chaque cycle depuis les extrêmes visibles).
+  const hautAffiche = vue.prixHaut != null ? vue.prixHaut : haut + marge;
+  const basAffiche = vue.prixBas != null ? vue.prixBas : bas - marge;
+  echelleRef.current = { haut: hautAffiche, bas: basAffiche };
+  const yPrix = (p) => yPrix0 + ((hautAffiche - p) / Math.max(hautAffiche - basAffiche, 1e-9)) * (yPrix1 - yPrix0);
   // Échelle de prix : mêmes formules que les bougies et le Volume Profile.
-  const pasAxe = pasEchelle(haut - bas + 2 * marge);
+  const pasAxe = pasEchelle(hautAffiche - basAffiche);
   const niveauxAxe = [];
-  for (let p = Math.ceil((bas - marge) / pasAxe) * pasAxe; p <= haut + marge; p += pasAxe) {
+  for (let p = Math.ceil(basAffiche / pasAxe) * pasAxe; p <= hautAffiche; p += pasAxe) {
     niveauxAxe.push(Math.round(p / pasAxe) * pasAxe);
   }
   const prixActuel = livePrice && Number.isFinite(Number(livePrice))
@@ -342,7 +357,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   // n'est simplement pas dessiné, rien d'inventé.
   const reperes = info?.reperesGraphique || null;
   const dansFenetre = (p) => p != null && Number.isFinite(Number(p))
-    && Number(p) >= bas - marge && Number(p) <= haut + marge;
+    && Number(p) >= basAffiche && Number(p) <= hautAffiche;
   const lignesDaily = reperes?.pdhPdl
     ? [
         { label: "PDH", prix: reperes.pdhPdl.pdh, couleur: "#ff4d6d" },
@@ -425,8 +440,8 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         </button>
         <span className="dia-of-vue-info">
           {enDirect
-            ? `${nbVisible} bougies · en direct · ◀ = passé, molette = zoom, glisser = décaler`
-            : `⚠️ Vue décalée : ${fmtHeure(candles[0]?.time)} → ${fmtHeure(derniere?.time)} (Polynésie)${decalage >= decalageMax ? " · début de l'historique chargé" : ""} — pas en direct, cliquez ⟲ Direct`}
+            ? `${nbVisible} bougies · en direct · glisser = déplacer librement (gauche/droite et haut/bas, comme TradingView), molette ou pincement = zoom`
+            : `⚠️ Vue déplacée manuellement : ${fmtHeure(candles[0]?.time)} → ${fmtHeure(derniere?.time)} (Polynésie)${decalage >= decalageMax && decalage > 0 ? " · début de l'historique chargé" : ""} — la vue reste où vous l'avez mise, cliquez ⟲ Direct pour revenir au prix actuel et à l'échelle automatique`}
         </span>
       </div>
       <div className="dia-of-vue-info" style={{ marginBottom: 8 }}>
@@ -452,27 +467,84 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         className="dia-of-svg"
         role="img"
         aria-label={`Graphique Order Flow ${symbol}`}
-        style={{ cursor: "grab", touchAction: "pan-y" }}
+        style={{ cursor: "grab", touchAction: "none" }}
         onPointerDown={(e) => {
-          glisserRef.current = { x: e.clientX, reste: 0 };
           e.currentTarget.setPointerCapture?.(e.pointerId);
+          pointeursRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (pointeursRef.current.size === 2) {
+            const [a, b] = [...pointeursRef.current.values()];
+            pincementRef.current = Math.hypot(a.x - b.x, a.y - b.y);
+            glisserRef.current = null;
+            return;
+          }
+          const ech = echelleRef.current;
+          glisserRef.current = {
+            x: e.clientX, y: e.clientY, reste: 0,
+            prixHaut: ech?.haut ?? null, prixBas: ech?.bas ?? null,
+          };
         }}
         onPointerMove={(e) => {
+          if (pointeursRef.current.has(e.pointerId)) {
+            pointeursRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          }
+          // Pincement tactile : zoom comme la molette.
+          if (pointeursRef.current.size === 2 && pincementRef.current) {
+            const [a, b] = [...pointeursRef.current.values()];
+            const dist = Math.hypot(a.x - b.x, a.y - b.y);
+            if (dist > 0 && Math.abs(dist - pincementRef.current) > 24) {
+              zoomer(dist > pincementRef.current ? 0.8 : 1.25);
+              pincementRef.current = dist;
+            }
+            return;
+          }
           const g = glisserRef.current;
           if (!g) return;
           const rect = e.currentTarget.getBoundingClientRect();
           const dxViewBox = ((e.clientX - g.x) / Math.max(rect.width, 1)) * W;
+          const dyViewBox = ((e.clientY - g.y) / Math.max(rect.height, 1)) * H;
           const pas = ((x1 - x0) * 0.8) / Math.max(nbVisible, 1);
           const bougies = Math.trunc((dxViewBox + g.reste) / pas);
-          if (bougies !== 0) {
-            // Glisser vers la droite = remonter dans le passé.
-            decaler(bougies);
+          // Déplacement vertical façon TradingView : glisser vers le
+          // bas fait descendre les bougies (l'échelle monte), et
+          // inversement. L'échelle devient manuelle et figée : le
+          // rafraîchissement 10 s ne la recalcule plus.
+          let prixHaut = g.prixHaut;
+          let prixBas = g.prixBas;
+          if (prixHaut != null && prixBas != null && dyViewBox !== 0) {
+            const decalagePrix = (dyViewBox / (yPrix1 - yPrix0)) * (prixHaut - prixBas);
+            prixHaut += decalagePrix;
+            prixBas += decalagePrix;
+          }
+          if (bougies !== 0 || dyViewBox !== 0) {
+            setVue((v) => {
+              const total = totalRef.current;
+              let nb = v.nb;
+              let dec = v.decalage;
+              if (bougies > 0 && nb >= total && total > 30) {
+                nb = Math.max(total - bougies, 30);
+                dec = Math.min(bougies, total - nb);
+              } else if (bougies !== 0) {
+                dec = Math.min(Math.max(dec + bougies, 0), Math.max(total - nb, 0));
+              }
+              return { nb, decalage: dec, prixHaut, prixBas };
+            });
             g.reste = dxViewBox + g.reste - bougies * pas;
             g.x = e.clientX;
+            g.y = e.clientY;
+            g.prixHaut = prixHaut;
+            g.prixBas = prixBas;
           }
         }}
-        onPointerUp={() => { glisserRef.current = null; }}
-        onPointerCancel={() => { glisserRef.current = null; }}
+        onPointerUp={(e) => {
+          pointeursRef.current.delete(e.pointerId);
+          if (pointeursRef.current.size < 2) pincementRef.current = null;
+          if (pointeursRef.current.size === 0) glisserRef.current = null;
+        }}
+        onPointerCancel={(e) => {
+          pointeursRef.current.delete(e.pointerId);
+          pincementRef.current = null;
+          glisserRef.current = null;
+        }}
       >
         <rect x="0" y="0" width={W} height={H} fill="#000" />
         {/* Échelle de prix à côté du graphique + grille horizontale */}
@@ -636,7 +708,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         })}
         {/* Volume Profile latéral, aligné sur l'échelle de prix */}
         {data.profile
-          .filter((l) => l.prix >= bas - marge && l.prix <= haut + marge)
+          .filter((l) => l.prix >= basAffiche && l.prix <= hautAffiche)
           .map((l) => (
             <rect key={l.prix} x={profX} y={yPrix(l.prix) - 3}
               width={(l.volume / profMax) * profW} height="6"
