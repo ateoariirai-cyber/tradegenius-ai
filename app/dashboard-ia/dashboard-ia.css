@@ -679,3 +679,39 @@ input[type="number"] { border-radius: 999px !important; }
    laisser plus de place au graphique et aux rapports. */
 .dia-agent-avatar { height: 78px; }
 @media (max-width: 1099px) { .dia-agent-avatar { height: 72px; } }
+
+/* Visages entiers + noms lisibles (demandé par Ariirai,
+   30 décembre 2026) : le cadre du portrait garde le format
+   exact des images découpées dans la maquette (222x174) et
+   l'image est affichée en entier (contain), jamais recadrée
+   en haut/bas ; têtes toujours un peu réduites. Nom, rôle et
+   statut empilés en pleine largeur sous le visage : le nom
+   n'est plus écrasé ni tronqué à gauche de la capsule.
+   VISUEL SEULEMENT, Or et BTC, graphique inchangé. */
+.dia-agent-avatar {
+  width: 100%; height: auto; aspect-ratio: 222 / 174;
+  max-height: 92px; overflow: hidden; background: #04101f;
+}
+.dia-agent-avatar img {
+  width: 100%; height: 100%; display: block;
+  object-fit: contain; object-position: center; border-radius: 12px;
+}
+.dia-agent-capsule-id {
+  flex-direction: column; align-items: stretch;
+  justify-content: flex-start; gap: 2px; flex-wrap: nowrap;
+  width: 100%; min-width: 0;
+}
+.dia-agent-name {
+  flex: none; width: 100%; min-width: 0;
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: break-word; word-break: normal;
+  font-size: 11.5px; line-height: 1.25;
+}
+.dia-agent-role {
+  width: 100%; white-space: normal; overflow-wrap: break-word;
+  font-size: 9.5px; line-height: 1.25;
+}
+.dia-agent-statut { width: 100%; }
+@media (max-width: 1099px) {
+  .dia-agent-avatar { height: 84px; aspect-ratio: auto; max-height: 84px; }
+}
