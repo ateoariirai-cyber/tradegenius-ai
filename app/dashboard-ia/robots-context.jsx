@@ -342,6 +342,87 @@ function reperageZonesH1(candles1h, prix, atrH1, sensAutorise = null) {
   };
 }
 
+// Suivi du retracement FVG en direct (30 décembre 2026, validé
+// par Ariirai pour l'Or ET le BTC) : à chaque cycle, le nouveau
+// FVG frais passe devant les anciens mitigés et son état est dit
+// en clair (nouveau repéré, retracement en cours vers les 50 %,
+// 50 % atteint rejet pas encore confirmé, rejet confirmé, cassé
+// setup invalidé), avec âge et heure de Polynésie. Un ancien
+// FVG mitigé/cassé est dit non fiable, jamais utilisé comme
+// frais. AFFICHAGE/JOURNAL seulement : aucun nouveau déclencheur
+// seul, la validation reste celle des stratégies existantes
+// (Or H1/M15 aux 50 % avec rejet, BTC petit trade M15 idem).
+function suiviRetracementFvg({ listes, execCandles, price, sensPrefere = null, decimales = 2, etiquette }) {
+  const fmt = (x) => Number(x).toFixed(decimales);
+  const valides = (candles) => (candles || []).filter((c) => c && c.closed !== false
+    && [c.open, c.high, c.low, c.close].every((x) => Number.isFinite(Number(x)) && Number(x) > 0));
+  const exec = valides(execCandles).slice(-12);
+  const derniereExec = exec[exec.length - 1] || null;
+  const zones = [];
+  for (const { timeframe, candles, fenetre, ageMax, minutes } of listes) {
+    const bougies = valides(candles).slice(-fenetre);
+    if (bougies.length < 15) continue;
+    const ranges = bougies.slice(-14).map((c) => Number(c.high) - Number(c.low));
+    const atrApprox = ranges.reduce((s, x) => s + x, 0) / Math.max(ranges.length, 1);
+    if (!(atrApprox > 0)) continue;
+    for (let i = 2; i < bougies.length; i++) {
+      const a = bougies[i - 2], c = bougies[i];
+      let sens = null, bas = null, haut = null;
+      if (Number(c.low) > Number(a.high) && Number(c.low) - Number(a.high) >= 0.1 * atrApprox) {
+        sens = "BUY"; bas = Number(a.high); haut = Number(c.low);
+      } else if (Number(c.high) < Number(a.low) && Number(a.low) - Number(c.high) >= 0.1 * atrApprox) {
+        sens = "SELL"; bas = Number(c.high); haut = Number(a.low);
+      }
+      if (!sens) continue;
+      if (zones.some((z) => z.timeframe === timeframe && z.sens === sens
+        && Math.abs(z.bas - bas) < 0.01 && Math.abs(z.haut - haut) < 0.01)) continue;
+      let mitigee = false;
+      for (let j = i + 1; j < bougies.length; j++) {
+        if (sens === "BUY" ? Number(bougies[j].low) <= bas : Number(bougies[j].high) >= haut) { mitigee = true; break; }
+      }
+      const age = bougies.length - 1 - i;
+      if (age <= ageMax) {
+        zones.push({ timeframe, sens, bas, haut, mitigee, age, minutes,
+          heure: heureTahiti(bougies[i]?.time), milieu: (bas + haut) / 2 });
+      }
+    }
+  }
+  if (!zones.length || !(price > 0)) {
+    return { texte: `Suivi FVG ${etiquette} : aucun FVG frais repéré ce cycle, rien d'inventé (validation seulement dans la stratégie existante, jamais déclencheur seul).`, zone: null, etat: "aucun" };
+  }
+  // Frais d'abord, sens préféré d'abord, plus récent d'abord.
+  const triees = [...zones].sort((x, y) => Number(x.mitigee) - Number(y.mitigee)
+    || Number(sensPrefere && x.sens !== sensPrefere) - Number(sensPrefere && y.sens !== sensPrefere)
+    || x.age * x.minutes - y.age * y.minutes);
+  const z = triees[0];
+  const anciensMitigues = zones.filter((x) => x.mitigee && x !== z).length;
+  const ageTexte = z.age === 0 ? "à l'instant" : `il y a ${z.age} bougie(s) ${z.timeframe} (environ ${z.age * z.minutes} min)`;
+  const base = `FVG ${z.timeframe} ${z.sens} ${fmt(z.bas)}–${fmt(z.haut)}, 50 % à ${fmt(z.milieu)}, formé ${ageTexte}${z.heure ? ` (${z.heure} Polynésie)` : ""}, prix ${fmt(price)}`;
+  const retrait = anciensMitigues ? ` ; ${anciensMitigues} ancien(s) FVG mitigé(s)/cassé(s) en retrait, non fiable(s), jamais utilisé(s) comme frais` : "";
+  if (z.mitigee) {
+    return { zone: z, etat: "casse", texte: `Suivi FVG ${etiquette} : aucun FVG frais, le plus récent est cassé/mitigué, non fiable : ${base}. FVG cassé, setup invalidé, pas de trade sur cet ancien FVG${retrait}.` };
+  }
+  const casseExec = exec.some((c) => z.sens === "BUY" ? Number(c.close) < z.bas : Number(c.close) > z.haut);
+  if (casseExec) {
+    return { zone: z, etat: "casse", texte: `Suivi FVG ${etiquette} : ${base} : FVG cassé, setup invalidé (clôture récente au-delà du côté lointain), pas de trade${retrait}.` };
+  }
+  const atteint50 = z.sens === "BUY"
+    ? price <= z.milieu || exec.some((c) => Number(c.low) <= z.milieu)
+    : price >= z.milieu || exec.some((c) => Number(c.high) >= z.milieu);
+  const nouveau = z.age <= 2 ? "nouveau FVG repéré, " : "";
+  if (!atteint50) {
+    const distance = Math.abs(price - z.milieu);
+    return { zone: z, etat: "retracement", texte: `Suivi FVG ${etiquette} : ${nouveau}${base} : retracement en cours vers les 50 % (niveau ${fmt(z.milieu)}, prix ${fmt(price)}, distance ${fmt(distance)}), rejet pas encore confirmé, pas de trade sur le FVG seul${retrait}.` };
+  }
+  const rejet = derniereExec && (z.sens === "BUY"
+    ? price >= z.milieu && Number(derniereExec.close) >= z.milieu
+    : price <= z.milieu && Number(derniereExec.close) <= z.milieu);
+  if (!rejet) {
+    return { zone: z, etat: "50-sans-rejet", texte: `Suivi FVG ${etiquette} : ${nouveau}${base} : 50 % atteint, rejet pas encore confirmé (prix pas revenu du bon côté du milieu), pas de trade${retrait}.` };
+  }
+  return { zone: z, etat: "rejet", texte: `Suivi FVG ${etiquette} : ${nouveau}${base} : rejet confirmé aux 50 % dans le sens ${z.sens} (validation seulement dans la stratégie existante, jamais déclencheur seul)${retrait}.` };
+}
+
 function confirmationZonesH1(reperage, signal, entree) {
   if (signal !== "BUY" && signal !== "SELL") return { points: 0, texte: "" };
   const prixEntree = Number(entree);
@@ -461,12 +542,6 @@ export function RobotsProvider({ children }) {
   // agent_reports existe depuis le 2026-12-28. L'écran lit le direct
   // à chaque cycle, la base garde l'historique Or et BTC.
   const [rapportsAgents, setRapportsAgents] = useState({ XAUUSD: {}, BTCUSD: {} });
-  // Battement de coeur de l'executeur PC (2026-12-30, valide par
-  // Ariirai) : le meme executeur couvre Or et BTC et ecrit toutes
-  // les ~10 s une ligne agent_reports agent_id=executor_heartbeat
-  // (symbol vide = les deux). Le panneau Sante montre pour de vrai
-  // s'il est vivant, au lieu de "non verifiable". Aucun SQL nouveau.
-  const [battementExecuteur, setBattementExecuteur] = useState(null);
 
   // Miroirs en ref pour les minuteurs (évite de relancer les intervalles).
   const controlsRef = useRef(agentControls);
@@ -548,30 +623,6 @@ export function RobotsProvider({ children }) {
     patchRobot(symbol, { stats: { total, buy, sell } });
   }, [patchRobot]);
 
-  const chargerBattement = useCallback(async () => {
-    const { data } = await supabase
-      .from("agent_reports")
-      .select("cree_le,report,status")
-      .eq("agent_id", "executor_heartbeat")
-      .order("cree_le", { ascending: false })
-      .limit(1);
-    if (data && data.length > 0) {
-      const texte = String(data[0].report || "");
-      const champ = (nom) => {
-        const m = new RegExp(`${nom}=([^ ]+)`).exec(texte);
-        return m ? m[1] : null;
-      };
-      setBattementExecuteur({
-        cree_le: data[0].cree_le || null,
-        solde: champ("solde"),
-        equite: champ("equite"),
-        symboles: champ("symboles"),
-        positions: champ("positions"),
-        texte,
-      });
-    }
-  }, []);
-
   const chargerControles = useCallback(async () => {
     const { data } = await supabase.from("agent_controls").select("agent_id,enabled");
     const map = {};
@@ -584,12 +635,7 @@ export function RobotsProvider({ children }) {
     chargerSignaux(ROBOT_OR);
     chargerSignaux(ROBOT_BTC);
     chargerControles();
-    chargerBattement();
-    // Relu toutes les 10 s : l'age du battement reste honnete meme
-    // si le temps reel ne passe pas.
-    const ivBattement = setInterval(chargerBattement, 10000);
-    return () => clearInterval(ivBattement);
-  }, [chargerCapital, chargerSignaux, chargerControles, chargerBattement]);
+  }, [chargerCapital, chargerSignaux, chargerControles]);
 
   useEffect(() => {
     const ch = supabase
@@ -601,12 +647,9 @@ export function RobotsProvider({ children }) {
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "account_snapshots" }, chargerCapital)
       .on("postgres_changes", { event: "*", schema: "public", table: "agent_controls" }, chargerControles)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "agent_reports" }, (payload) => {
-        if (payload.new?.agent_id === "executor_heartbeat") chargerBattement();
-      })
       .subscribe();
     return () => { supabase.removeChannel(ch); };
-  }, [chargerSignaux, chargerCapital, chargerControles, chargerBattement]);
+  }, [chargerSignaux, chargerCapital, chargerControles]);
 
   // Prix LIVE des deux robots toutes les 10s, indépendamment de l'écran.
   useEffect(() => {
@@ -976,6 +1019,15 @@ export function RobotsProvider({ children }) {
       // signal AMD/ICT existant est dans une zone H1 du même sens
       // non mitigée. Jamais un déclencheur seul, aucun blocage.
       const reperageH1 = reperageZonesH1(candles1h, priceData.price, indicators?.atr14, tendanceDaily.sensAutorise);
+      // Suivi retracement FVG Or en direct (H1/M15, frais d'abord).
+      const suiviFvgOr = suiviRetracementFvg({
+        listes: [
+          { timeframe: "H1", candles: candles1h, fenetre: 120, ageMax: 72, minutes: 60 },
+          { timeframe: "M15", candles: candlesM15, fenetre: 96, ageMax: 96, minutes: 15 },
+        ],
+        execCandles: candlesM5, price: priceData.price,
+        sensPrefere: tendanceDaily.sensAutorise, decimales: 2, etiquette: "Or",
+      });
       // Stratégie principale Or : AMD (accumulation, manipulation,
       // distribution), sessions de Londres et New York.
       let goldInfo = evaluateAmdGold({
@@ -1033,6 +1085,7 @@ export function RobotsProvider({ children }) {
       if (!goldInfo.reason.includes("Tendance daily")) {
         goldInfo = { ...goldInfo, reason: `${tendanceDaily.texte} | ${goldInfo.reason}` };
       }
+      goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${suiviFvgOr.texte}`, suiviFvg: suiviFvgOr };
       goldInfo = { ...goldInfo, tendanceDaily };
       // Objectif avant le prochain order block H1 (30 décembre
       // 2026) : ajuste le TP du signal robot dans le sens daily,
@@ -1206,6 +1259,10 @@ export function RobotsProvider({ children }) {
             : null,
           zonesH1: (reperageH1.zonesAffichage || reperageH1.zones || []).slice(0, 3).map((z) => ({
             type: z.type, sens: z.sens, bas: z.bas, haut: z.haut, mitigee: z.mitigee,
+            suivi: Boolean(suiviFvgOr.zone && z.type === "FVG" && suiviFvgOr.zone.timeframe === "H1"
+              && z.sens === suiviFvgOr.zone.sens
+              && Math.abs(z.bas - suiviFvgOr.zone.bas) < 0.01
+              && Math.abs(z.haut - suiviFvgOr.zone.haut) < 0.01),
           })),
           position: positionOuverteGraphique(signauxRef.current.XAUUSD),
         },
@@ -1276,7 +1333,7 @@ export function RobotsProvider({ children }) {
         strategie: flux.ok
           ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` }
           : { status: "idle", report: `${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` },
-        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte}.${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + texteCorrespondanceMarket },
+        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte} | ${suiviFvgOr.texte}${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + texteCorrespondanceMarket },
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2, tendanceDaily.sensAutorise),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${sniperOr.report} ${(goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? etiquetteDaily(goldInfo.signal, "Signal validé", Boolean(goldInfo.fusionDailyIct)) : rappelDaily}` },
       };
@@ -1356,6 +1413,14 @@ export function RobotsProvider({ children }) {
       const petitBtc = evaluateBtcPetitTrade({
         candles4h, candlesM15, price: priceData.price,
       });
+      // Suivi retracement FVG BTC en direct (petit trade M15,
+      // frais d'abord ; principale prioritaire inchangée).
+      const suiviFvgBtc = suiviRetracementFvg({
+        listes: [{ timeframe: "M15", candles: candlesM15, fenetre: 96, ageMax: 96, minutes: 15 }],
+        execCandles: candlesM15, price: priceData.price,
+        sensPrefere: petitBtc.regime === "HAUSSIER" ? "BUY" : petitBtc.regime === "BAISSIER" ? "SELL" : null,
+        decimales: 0, etiquette: "BTC petit trade",
+      });
       const principaleValidee = btcInfo.signal === "BUY" || btcInfo.signal === "SELL";
       if (!principaleValidee && (petitBtc.signal === "BUY" || petitBtc.signal === "SELL")) {
         btcInfo = {
@@ -1369,6 +1434,7 @@ export function RobotsProvider({ children }) {
       } else {
         btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | Grande occasion principale validée : entrée directe prioritaire, petit trade BTC en attente ce cycle.` };
       }
+      btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${suiviFvgBtc.texte}`, suiviFvg: suiviFvgBtc };
       const strategieBtcNom = btcInfo.btcPetitTrade && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
         ? "BTC PETIT TRADE"
         : "BTC TENDANCE CASSURE RETEST";
@@ -1449,8 +1515,8 @@ export function RobotsProvider({ children }) {
       // rapport décoratif. Le petit trade est dit par les agents
       // concernés, étiqueté exceptionnel seulement si tout passe.
       const rappelPetitBtc = principaleValidee
-        ? " Grande occasion principale prioritaire ce cycle : petit trade BTC en attente, sans bloquer ni retarder la principale."
-        : ` ${petitBtc.textePetit}`;
+        ? ` Grande occasion principale prioritaire ce cycle : petit trade BTC en attente, sans bloquer ni retarder la principale. ${suiviFvgBtc.texte}`
+        : ` ${petitBtc.textePetit} ${suiviFvgBtc.texte}`;
       const deltaM15Btc = petitBtc.petit && petitBtc.petit.delta4 != null
         ? ` Order flow Binance réel (taker-buy, pas estimé) : delta M15 1 h ${petitBtc.petit.delta4.toFixed(1)}, CVD 3 h ${petitBtc.petit.delta12.toFixed(1)}, dans le sens du candidat ${petitBtc.petit.sens} : ${petitBtc.petit.fluxDansSens ? "oui" : "non"}.`
         : " Order flow Binance réel : delta taker-buy M15 absent ce cycle, dit honnêtement.";
@@ -1575,7 +1641,6 @@ export function RobotsProvider({ children }) {
     xmBalanceAt,
     agentControls,
     rapportsAgents,
-    battementExecuteur,
     chargerCapital,
     toggleAgent,
     setAuto,
