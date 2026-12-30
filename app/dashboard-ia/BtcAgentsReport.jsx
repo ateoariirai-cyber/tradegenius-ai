@@ -1,7 +1,8 @@
 "use client";
 
 // Les 9 agents du BTC, séparés des 9 agents de l'Or
-// (décision d'Ariirai, 2026-12-27). Rapports en direct du cycle BTC.
+// (décision d'Ariirai, 2026-12-27). Rapports en direct du cycle BTC,
+// et mémoire en base (agent_reports, symbol BTCUSD) depuis le 2026-12-29.
 
 import React from "react";
 import { useRobots } from "./robots-context";
@@ -46,7 +47,7 @@ export default function BtcAgentsReport() {
         })}
       </div>
       <div className="dia-agent-msg" style={{ marginTop: 8 }}>
-        Rapports en direct du cycle BTC. Les 9 agents de l'Or ne servent pas le BTC.
+        Rapports en direct du cycle BTC, gardés en mémoire dans la base (écriture réduite : changement ou 1 fois par minute et par agent). Les 9 agents de l'Or ne servent pas le BTC.
       </div>
     </section>
   );

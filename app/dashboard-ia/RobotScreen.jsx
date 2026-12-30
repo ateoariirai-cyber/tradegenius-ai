@@ -30,6 +30,28 @@ const LIBELLES = {
   },
 };
 
+
+// Mémoire du robot (2026-12-29) : heure de Polynésie, score lu dans
+// le commentaire du signal, résultat seulement s'il est en base.
+function heureTahiti(valeur) {
+  if (!valeur) return "heure non enregistrée";
+  const d = new Date(valeur);
+  if (Number.isNaN(d.getTime())) return "heure non enregistrée";
+  return d.toLocaleString("fr-FR", {
+    timeZone: "Pacific/Tahiti",
+    day: "2-digit", month: "2-digit",
+    hour: "2-digit", minute: "2-digit",
+  }) + " (Tahiti)";
+}
+function scoreSignal(s) {
+  const m = /SCORE_PCT=([0-9]+(?:\.[0-9]+)?)/.exec(s.commentaire_ia || "");
+  return m ? `${m[1]} %` : null;
+}
+function resultatSignal(s) {
+  const v = s.pnl ?? s.resultat ?? s.profit ?? null;
+  return v == null || v === "" ? null : `${Number(v) >= 0 ? "+" : ""}${v} USD`;
+}
+
 export default function RobotScreen({ symbol }) {
   const {
     robots,
@@ -266,8 +288,8 @@ export default function RobotScreen({ symbol }) {
 
           <div className="dia-panel">
             <div className="dia-panel-header">
-              <span className="dia-panel-title">Signaux {symbol}</span>
-              <span className="dia-count-badge">{robot.signaux.length}</span>
+              <span className="dia-panel-title">🧠 Mémoire — signaux {symbol}</span>
+              <span className="dia-count-badge">{robot.signaux.length} affichés / {robot.stats.total ?? robot.signaux.length} au total</span>
             </div>
             {robot.signauxError ? (
               <div className="dia-agent-msg" style={{ color: "#ff4d6d" }}>Erreur : {robot.signauxError}</div>
@@ -275,14 +297,33 @@ export default function RobotScreen({ symbol }) {
               <div className="dia-agent-msg">Aucun signal {symbol} enregistré.</div>
             ) : (
               <div className="dia-risk-list">
-                {robot.signaux.map((s) => (
-                  <div key={s.id} className="dia-risk-item">
-                    <span title={s.commentaire_ia || ""}>{s.symbol || "—"} — {s.type_signal}</span>
-                    <strong style={{ color: "#5ee7ff" }}>{s.prix_entree}</strong>
-                  </div>
-                ))}
+                {robot.signaux.map((s) => {
+                  const score = scoreSignal(s);
+                  const resultat = resultatSignal(s);
+                  return (
+                    <div key={s.id} className="dia-risk-item" style={{ alignItems: "flex-start" }}>
+                      <span title={s.commentaire_ia || ""}>
+                        {heureTahiti(s.cree_le || s.created_at)} — {s.symbol || symbol} {s.type_signal}
+                        {s.strategy ? ` · ${s.strategy}` : ""}
+                        {score ? ` · score ${score}` : ""}
+                        {s.status ? ` · ${s.status}` : ""}
+                        <br />
+                        <small style={{ color: "#9fc3e0" }}>
+                          Entrée {s.prix_entree ?? "—"}
+                          {s.stop_loss != null ? ` · SL ${s.stop_loss}` : ""}
+                          {s.take_profit != null ? ` · TP ${s.take_profit}` : ""}
+                          {resultat ? ` · résultat ${resultat}` : " · résultat non enregistré en base"}
+                        </small>
+                      </span>
+                      <strong style={{ color: s.type_signal === "BUY" ? "#00e6a8" : "#ff4d6d" }}>{s.type_signal}</strong>
+                    </div>
+                  );
+                })}
               </div>
             )}
+            <div className="dia-agent-msg" style={{ marginTop: 8 }}>
+              Historique gardé en base pour que le robot apprenne de ses erreurs. Le résultat financier n'est affiché que s'il est enregistré.
+            </div>
           </div>
         </aside>
 

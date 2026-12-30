@@ -111,10 +111,9 @@ export function RobotsProvider({ children }) {
   // Commun aux deux robots.
   const [xmBalance, setXmBalance] = useState(null);
   const [agentControls, setAgentControls] = useState({});
-  // Rapports des 9 agents en direct, par robot. La table
-  // agent_reports n'existe pas dans Supabase (vérifié le
-  // 2026-12-27) : l'écran lit donc ces rapports en mémoire,
-  // mis à jour à chaque cycle, au lieu d'attendre la base.
+  // Rapports des 9 agents en direct, par robot, et mémoire en base :
+  // agent_reports existe depuis le 2026-12-28. L'écran lit le direct
+  // à chaque cycle, la base garde l'historique Or et BTC.
   const [rapportsAgents, setRapportsAgents] = useState({ XAUUSD: {}, BTCUSD: {} });
 
   // Miroirs en ref pour les minuteurs (évite de relancer les intervalles).
@@ -125,6 +124,9 @@ export function RobotsProvider({ children }) {
   // Anti-doublon par robot : clé du dernier signal validé inséré.
   const busyRef = useRef({ XAUUSD: false, BTCUSD: false });
   const lastSignalKeyRef = useRef({ XAUUSD: null, BTCUSD: null });
+  // Mémoire des rapports : dernier rapport écrit en base par
+  // symbole + agent, pour n'écrire que si ça change (ou 1 fois/min).
+  const dernierRapportEcritRef = useRef({});
   // AMD : un seul trade par session (Londres puis New York).
   const amdSessionRef = useRef(null);
   const ictJourRef = useRef({ date: null, count: 0 });
@@ -162,7 +164,7 @@ export function RobotsProvider({ children }) {
       .select("*")
       .eq("symbol", symbol)
       .order("cree_le", { ascending: false })
-      .limit(8);
+      .limit(20);
     if (error) {
       patchRobot(symbol, { signauxError: error.message });
     } else {
@@ -276,7 +278,22 @@ export function RobotsProvider({ children }) {
   }, []);
 
   const ecrireRapportAgent = useCallback(async (agentId, agentName, sym, status, report, confidence = null) => {
-    // Schéma agent_reports non vérifié : si l'insert complet échoue
+    // Écriture réduite (mémoire du robot, 2026-12-29) : on n'écrit
+    // en base que si le statut ou le texte a changé depuis la
+    // dernière écriture de cet agent, avec au plus une écriture
+    // par minute et par agent comme trace de vie. L'affichage en
+    // direct, lui, reste mis à jour à chaque cycle.
+    const cle = `${sym}|${agentId}`;
+    const precedent = dernierRapportEcritRef.current[cle];
+    const maintenant = Date.now();
+    if (
+      precedent &&
+      precedent.status === status &&
+      precedent.report === report &&
+      maintenant - precedent.heure < 60000
+    ) return;
+    dernierRapportEcritRef.current[cle] = { status, report, heure: maintenant };
+    // Si l'insert complet échoue
     // (colonne absente, ex. confidence ou symbol), réessayer avec
     // les colonnes de base plutôt que perdre le rapport en silence.
     const { error } = await supabase.from("agent_reports").insert([{
@@ -367,8 +384,9 @@ export function RobotsProvider({ children }) {
   }, [ecrireRapportAgent]);
 
   // Les 9 agents BTC, séparés des 9 agents de l'Or : rapports en
-  // direct uniquement (pas d'écriture dans la table des agents Or).
-  const ecrireRapportsBtc = useCallback((infos) => {
+  // direct et mémoire en base avec symbol BTCUSD (2026-12-29),
+  // même écriture réduite que l'Or.
+  const ecrireRapportsBtc = useCallback(async (infos) => {
     const lignes = [
       ["btc_risk", "Risk BTC", infos.risk],
       ["btc_data", "Data Binance", infos.data],
@@ -382,13 +400,16 @@ export function RobotsProvider({ children }) {
     ];
     const heure = new Date().toISOString();
     setRapportsAgents((prev) => {
-      const maj = {};
+      const maj = { ...prev.BTCUSD };
       for (const [id, nom, info] of lignes) {
         if (info) maj[id] = { agent_id: id, agent_name: nom, symbol: "BTCUSD", status: info.status, report: info.report, cree_le: heure };
       }
       return { ...prev, BTCUSD: maj };
     });
-  }, []);
+    for (const [id, nom, info] of lignes) {
+      if (info) await ecrireRapportAgent(id, nom, "BTCUSD", info.status, info.report);
+    }
+  }, [ecrireRapportAgent]);
 
   // Veto Risk Guardian réel (solde, perte du jour, pertes
   // consécutives), sauf si son interrupteur est coupé à l'écran.
