@@ -115,15 +115,24 @@ function positionOuverteGraphique(signaux) {
   };
 }
 
-function rapportTrailing(signaux, prix, decimales) {
+// sensAutoriseDaily : Or uniquement (30 décembre 2026, demande
+// d'Ariirai : les agents doivent correspondre à la tendance
+// daily). Une position déjà ouverte contraire à la tendance
+// daily actuelle est dite en clair ; le BTC appelle sans ce
+// paramètre et son rapport ne change pas.
+function rapportTrailing(signaux, prix, decimales, sensAutoriseDaily = null) {
+  const motDaily = sensAutoriseDaily === "SELL" ? "baissière" : sensAutoriseDaily === "BUY" ? "haussière" : null;
+  const rappelDailyTrailing = sensAutoriseDaily
+    ? ` Tendance daily ${motDaily} : ${sensAutoriseDaily} seulement pour tout nouveau trade.`
+    : "";
   const ouvert = (signaux || []).find((s) => s.status === "EXECUTED" && !s.closed_at);
   if (!ouvert) {
-    return { status: "idle", report: "Aucune position EXECUTED ouverte dans la mémoire : rien à gérer. Break-even prévu à 1R, trailing dès 1,3R (position_manager.py sur le PC/MT5, lancement non confirmé ; le site ne déplace pas les stops). Observation seulement : décision inchangée." };
+    return { status: "idle", report: `Aucune position EXECUTED ouverte dans la mémoire : rien à gérer. Break-even prévu à 1R, trailing dès 1,3R (position_manager.py sur le PC/MT5, lancement non confirmé ; le site ne déplace pas les stops). Observation seulement : décision inchangée.${rappelDailyTrailing}` };
   }
   const entree = Number(ouvert.prix_entree), sl = Number(ouvert.stop_loss), tp = Number(ouvert.take_profit);
   const sens = ouvert.type_signal;
   if (!(prix > 0) || ![entree, sl].every((x) => Number.isFinite(x) && x > 0) || entree === sl) {
-    return { status: "idle", report: `Position ${sens} EXECUTED (signal ${ouvert.id}) : entrée/stop illisibles dans la mémoire, progression non calculable, rien d'inventé. Observation seulement : décision inchangée.` };
+    return { status: "idle", report: `Position ${sens} EXECUTED (signal ${ouvert.id}) : entrée/stop illisibles dans la mémoire, progression non calculable, rien d'inventé.${sensAutoriseDaily && sens !== sensAutoriseDaily ? ` ⚠️ Position déjà ouverte contraire à la tendance daily ${motDaily} actuelle (${sensAutoriseDaily} seulement) : gestion de la position existante seulement, aucun nouveau trade ${sens}.` : ""} Observation seulement : décision inchangée.${rappelDailyTrailing}` };
   }
   const risque = Math.abs(entree - sl);
   const progressionR = ((sens === "BUY" ? prix - entree : entree - prix) / risque);
@@ -136,7 +145,7 @@ function rapportTrailing(signaux, prix, decimales) {
       : "avant break-even (< 1R)";
   return {
     status: progressionR >= 1 ? "ok" : "idle",
-    report: `Position ${sens} EXECUTED (signal ${ouvert.id}, ${ouvert.strategy || "stratégie inconnue"}) : entrée ${entree.toFixed(decimales)}, SL ${sl.toFixed(decimales)}${Number.isFinite(tp) && tp > 0 ? `, TP ${tp.toFixed(decimales)}` : ""}, prix ${prix.toFixed(decimales)}, progression ${progressionR.toFixed(2)}R — ${etat} (break-even à ${be.toFixed(decimales)}, trailing dès ${trailing.toFixed(decimales)}). Le site ne déplace pas les stops : position_manager.py PC/MT5, lancement non confirmé. Observation seulement : décision inchangée.`,
+    report: `Position ${sens} EXECUTED (signal ${ouvert.id}, ${ouvert.strategy || "stratégie inconnue"}) : entrée ${entree.toFixed(decimales)}, SL ${sl.toFixed(decimales)}${Number.isFinite(tp) && tp > 0 ? `, TP ${tp.toFixed(decimales)}` : ""}, prix ${prix.toFixed(decimales)}, progression ${progressionR.toFixed(2)}R — ${etat} (break-even à ${be.toFixed(decimales)}, trailing dès ${trailing.toFixed(decimales)}).${sensAutoriseDaily && sens !== sensAutoriseDaily ? ` ⚠️ Position déjà ouverte contraire à la tendance daily ${motDaily} actuelle (${sensAutoriseDaily} seulement) : gestion de la position existante seulement, aucun nouveau trade ${sens}.` : ""} Le site ne déplace pas les stops : position_manager.py PC/MT5, lancement non confirmé. Observation seulement : décision inchangée.${rappelDailyTrailing}`,
   };
 }
 
@@ -297,7 +306,7 @@ function reperageZonesH1(candles1h, prix, atrH1, sensAutorise = null) {
   if (!recentes.length) {
     return { zones: [], texte: `Zones H1 : aucun order block ni FVG H1 repéré sur 72 h (FVG ≥ ${seuilFvg.toFixed(2)}, soit 0,1 x ATR H1 ${atr.toFixed(2)}), rien d'inventé` };
   }
-  const decrire = (z) => `${z.type === "OB" ? "order block" : "FVG"} H1 ${z.sens} ${z.bas.toFixed(2)}–${z.haut.toFixed(2)}, il y a ${z.ageHeures} h${z.heure ? ` (${z.heure} Polynésie)` : ""}, ${z.mitigee ? "mitigée" : "non mitigée"}, ${z.distance === 0 ? "prix dedans" : `distance ${z.distance.toFixed(2)}`}`;
+  const decrire = (z) => `${z.type === "OB" ? "order block" : "FVG"} H1 ${z.sens} ${z.bas.toFixed(2)}–${z.haut.toFixed(2)}, il y a ${z.ageHeures} h${z.heure ? ` (${z.heure} Polynésie)` : ""}, ${z.mitigee ? "mitigée" : "non mitigée"}, ${z.distance === 0 ? "prix dedans" : `distance ${z.distance.toFixed(2)}`}${sensAutorise ? (z.sens === sensAutorise ? ", dans le sens de la tendance daily" : ", contraire à la tendance daily, repère seulement, non tradé") : ""}`;
   return {
     zones: recentes,
     zonesAffichage,
@@ -823,6 +832,30 @@ export function RobotsProvider({ children }) {
         texte: confirmationDaily.texte,
         confirmation: confirmationDaily,
       };
+      // Correspondance des rapports d'agents avec la tendance
+      // daily (30 décembre 2026, demande d'Ariirai : « Fais en
+      // sorte aussi que les agents répondent bien à ce que je
+      // t'ai demandé de faire. Suivant la tendance, suivant les
+      // bougies journalières baissières, bougie journalière
+      // haussière. Il faut qu'il corresponde vraiment. »).
+      // AFFICHAGE SEULEMENT : chaque candidat/biais contraire au
+      // sens autorisé est étiqueté « contraire à la tendance
+      // daily, non tradé », chaque rapport Or rappelle le sens
+      // autorisé. Scores, seuil 70 %, stratégies, protections,
+      // prise manuelle et BTC inchangés.
+      const motTendanceDaily = tendanceDaily.sensAutorise === "SELL"
+        ? "baissière" : tendanceDaily.sensAutorise === "BUY" ? "haussière" : "neutre";
+      const rappelDaily = tendanceDaily.sensAutorise
+        ? `Tendance daily ${motTendanceDaily} : ${tendanceDaily.sensAutorise} seulement.`
+        : "Tendance daily neutre : aucun sens imposé.";
+      const etiquetteDaily = (sensCandidat, libelle) => {
+        if (!tendanceDaily.sensAutorise || (sensCandidat !== "BUY" && sensCandidat !== "SELL")) return rappelDaily;
+        return sensCandidat === tendanceDaily.sensAutorise
+          ? `${libelle} ${sensCandidat} dans le sens de la tendance daily ${motTendanceDaily} (${tendanceDaily.sensAutorise} seulement).`
+          : `⚠️ ${libelle} ${sensCandidat} contraire à la tendance daily ${motTendanceDaily} (${tendanceDaily.sensAutorise} seulement) : non tradé.`;
+      };
+      const sensDepuisBiais = (biais) => (biais === "HAUSSIER" || biais === "BULLISH" || biais === "acheteur"
+        ? "BUY" : biais === "BAISSIER" || biais === "BEARISH" || biais === "vendeur" ? "SELL" : null);
       const appliquerTendanceDaily = (info) => {
         if (!tendanceDaily.sensAutorise || (info.signal !== "BUY" && info.signal !== "SELL")
           || info.signal === tendanceDaily.sensAutorise) return info;
@@ -878,6 +911,7 @@ export function RobotsProvider({ children }) {
       } else {
         texteHunter = `${sweepHunter.reason} (référence : extrême des 20 bougies d'exécution précédentes, dépassement ≥ 0,05 ATR, retour dedans, âge max 3 bougies ; repères H1, point d'entrée M15, exécution M5). Observation seulement : décision inchangée.`;
       }
+      texteHunter = `${texteHunter} ${sweepHunter.signal ? etiquetteDaily(sweepHunter.signal, "Candidat Liquidity Hunter") : rappelDaily}`;
       if (goldInfo.signal === "NO_TRADE") {
         const ict = appliquerTendanceDaily(
           evaluateIctGoldPetitTrade({ candlesM5, candlesM15, candles1h, price: priceData.price }),
@@ -1072,24 +1106,49 @@ export function RobotsProvider({ children }) {
       const mtfOr = analyzeMultiTimeframe(candlesM15, candlesM5, candlesM1);
       const tendanceEmaOr = indicators.trend === "BULLISH" ? "haussière" : indicators.trend === "BEARISH" ? "baissière" : "range";
       const derniereM5Or = candlesM5[candlesM5.length - 1];
+      // Étiquettes daily des rapports (affichage seulement, voir
+      // etiquetteDaily plus haut) : Volume Sniper, flux Order
+      // Flow, sentiment proxy PAXG, biais Market Intel.
+      const etiquetteVolumeDaily = volumeSniperOr.sniperSignal
+        ? etiquetteDaily(volumeSniperOr.sniperSignal, "Candidat Volume Sniper") : rappelDaily;
+      const etiquetteFluxDaily = flux.ok
+        ? etiquetteDaily(sensDepuisBiais(flux.sens), "Flux Order Flow") : rappelDaily;
+      const etiquetteProxyDaily = proxyOr?.ok
+        ? ` ${etiquetteDaily(sensDepuisBiais(proxyOr.sentiment), "Sentiment proxy PAXG")}` : "";
+      const contrairesMarket = [
+        ["biais AMD", sensDepuisBiais(goldInfo.biais)],
+        ["tendance EMA H1", sensDepuisBiais(indicators.trend)],
+        ["cohérence M15/M5/M1", mtfOr.coherent ? mtfOr.direction : null],
+      ].filter(([, sens]) => tendanceDaily.sensAutorise
+        && (sens === "BUY" || sens === "SELL") && sens !== tendanceDaily.sensAutorise);
+      const texteCorrespondanceMarket = !tendanceDaily.sensAutorise
+        ? ` | Correspondance daily : ${rappelDaily}`
+        : contrairesMarket.length
+          ? ` | ⚠️ Correspondance daily : ${contrairesMarket.map(([nom, sens]) => `${nom} ${sens}`).join(", ")} contraire(s) à la tendance daily ${motTendanceDaily} (${tendanceDaily.sensAutorise} seulement) : observation seulement, non tradé(s).`
+          : ` | Correspondance daily : aucun biais contraire affiché ci-dessus, ${rappelDaily}`;
+      const texteCorrespondanceStrategie = tendanceDaily.sensAutorise
+        ? ` | Correspondance daily : ${rappelDaily} Tout candidat/setup contraire mentionné ci-dessus est non tradé.`
+        : ` | Correspondance daily : ${rappelDaily}`;
+      const candidatContraireDaily = (sens) => Boolean(tendanceDaily.sensAutorise
+        && (sens === "BUY" || sens === "SELL") && sens !== tendanceDaily.sensAutorise);
       await ecrireRapportsAgents("XAUUSD", {
-        risk: { status: risque.approved ? "ok" : "veto", report: texteCorrectionOr ? `${risque.reason} | ${texteCorrectionOr}` : risque.reason },
-        data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}${heureTahiti(derniereM5Or?.time) ? `, dernière M5 ${heureTahiti(derniereM5Or.time)} Polynésie` : ""}, prix ${priceData.price}` },
-        news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: news.reason },
-        liquidity: { status: sweepHunter.signal ? "ok" : "idle", report: `${texteHunter} | ${veilleOr.texte}` },
+        risk: { status: risque.approved ? "ok" : "veto", report: `${texteCorrectionOr ? `${risque.reason} | ${texteCorrectionOr}` : risque.reason} | ${rappelDaily}` },
+        data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}${heureTahiti(derniereM5Or?.time) ? `, dernière M5 ${heureTahiti(derniereM5Or.time)} Polynésie` : ""}, prix ${priceData.price} | ${rappelDaily}` },
+        news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: `${news.reason} | ${rappelDaily}` },
+        liquidity: { status: sweepHunter.signal && !candidatContraireDaily(sweepHunter.signal) ? "ok" : "idle", report: `${texteHunter} | ${veilleOr.texte}` },
         volume: flux.ok
-          ? { status: volumeSniperOr.sniperSignal ? "ok" : "idle", report: `Volume Profile M5 (estimé — XM) : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc} | Absorption M15 (estimé — XM) : volume dernière bougie ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. Observation seulement : décision inchangée.` }
-          : { status: "idle", report: `${flux.raison} | Absorption M15 (estimé — XM) : volume ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. Observation seulement : décision inchangée.` },
+          ? { status: volumeSniperOr.sniperSignal && !candidatContraireDaily(volumeSniperOr.sniperSignal) ? "ok" : "idle", report: `Volume Profile M5 (estimé — XM) : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc} | Absorption M15 (estimé — XM) : volume dernière bougie ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` }
+          : { status: "idle", report: `${flux.raison} | Absorption M15 (estimé — XM) : volume ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` },
         // Journal des presque-trades refusés (30 décembre 2026) :
         // sans SQL nouveau, la dernière raison de refus complète
         // est affichée ici et gardée dans l'historique des
         // rapports d'agents existant.
         strategie: flux.ok
-          ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}` }
-          : { status: "idle", report: `${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}` },
-        market: { status: mtfOr.coherent || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte}.${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` },
-        trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2),
-        sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: sniperOr.report },
+          ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` }
+          : { status: "idle", report: `${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` },
+        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte}.${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + texteCorrespondanceMarket },
+        trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2, tendanceDaily.sensAutorise),
+        sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${sniperOr.report} ${(goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? etiquetteDaily(goldInfo.signal, "Signal validé") : rappelDaily}` },
       });
 
       if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
