@@ -234,7 +234,7 @@ export default function RobotScreen({ symbol }) {
     : "#9fc3e0";
 
   return (
-    <div className="dia-root dia-robot-root">
+    <div className={`dia-root dia-robot-root${estOr ? "" : " dia-btc-root"}`}>
       <header className="dia-topbar">
         <div className="dia-brand">
           <span className="dia-live-dot" />

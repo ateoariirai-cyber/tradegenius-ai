@@ -715,3 +715,31 @@ input[type="number"] { border-radius: 999px !important; }
 @media (max-width: 1099px) {
   .dia-agent-avatar { height: 84px; aspect-ratio: auto; max-height: 84px; }
 }
+
+/* Prise manuelle BTC juste au-dessus du graphique BTC
+   (demandé par Ariirai, 30 décembre 2026) : disposition
+   seulement, page BTC uniquement, page Or inchangée.
+   Boutons BUY/SELL, confirmation et SL/TP automatiques
+   inchangés ; graphique grand pleine largeur, toutes les
+   lignes, temps réel, agents opérationnels inchangés. */
+@media (min-width: 1100px) {
+  .dia-btc-root .dia-manuel-panel {
+    grid-column: 1; grid-row: 7; min-width: 0;
+    margin: 0 0 6px;
+  }
+  .dia-btc-root .dia-of-panel { grid-column: 1; grid-row: 8; }
+  .dia-btc-root .dia-agents-panel { grid-column: 2; grid-row: 7 / span 2; }
+}
+@media (max-width: 1099px) {
+  .dia-btc-root { display: flex; flex-direction: column; }
+  .dia-btc-root .dia-topbar { order: 1; }
+  .dia-btc-root .dia-controls-row { order: 2; }
+  .dia-btc-root .dia-source-line { order: 3; }
+  .dia-btc-root .dia-sante-panel { order: 4; }
+  .dia-btc-root .dia-decision-panel { order: 5; }
+  .dia-btc-root .dia-agents-panel { order: 6; }
+  .dia-btc-root .dia-manuel-panel { order: 7; margin-bottom: 6px; }
+  .dia-btc-root .dia-of-panel { order: 8; }
+  .dia-btc-root .dia-metrics { order: 9; }
+  .dia-btc-root .dia-grid { order: 10; }
+}
