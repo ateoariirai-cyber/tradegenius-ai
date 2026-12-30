@@ -93,6 +93,28 @@ function heureTahiti(iso) {
 // la progression en R vers le break-even (1R) et le trailing (1,3R).
 // Le site ne déplace aucun stop : position_manager.py sur le PC/MT5
 // reste le seul gestionnaire, et son lancement n'est pas confirmé.
+// Position ouverte prouvée par la mémoire des signaux (demande
+// d'Ariirai, 29 décembre 2026 : voir les prises de position du
+// robot sur le graphique, stop-loss et take-profit compris) :
+// dernier signal EXECUTED non fermé, rien d'inventé — si la
+// mémoire n'en contient pas, null et rien n'est dessiné.
+// Affichage seulement, aucune décision touchée.
+function positionOuverteGraphique(signaux) {
+  const ouvert = (signaux || []).find((s) => s.status === "EXECUTED" && !s.closed_at);
+  if (!ouvert) return null;
+  const entree = Number(ouvert.prix_entree);
+  const sl = Number(ouvert.stop_loss);
+  const tp = Number(ouvert.take_profit);
+  return {
+    id: ouvert.id,
+    sens: ouvert.type_signal,
+    strategie: ouvert.strategy || null,
+    entree: Number.isFinite(entree) && entree > 0 ? entree : null,
+    sl: Number.isFinite(sl) && sl > 0 ? sl : null,
+    tp: Number.isFinite(tp) && tp > 0 ? tp : null,
+  };
+}
+
 function rapportTrailing(signaux, prix, decimales) {
   const ouvert = (signaux || []).find((s) => s.status === "EXECUTED" && !s.closed_at);
   if (!ouvert) {
@@ -905,6 +927,7 @@ export function RobotsProvider({ children }) {
           zonesH1: (reperageH1.zones || []).slice(0, 3).map((z) => ({
             type: z.type, sens: z.sens, bas: z.bas, haut: z.haut, mitigee: z.mitigee,
           })),
+          position: positionOuverteGraphique(signauxRef.current.XAUUSD),
         },
       };
 
@@ -1094,6 +1117,13 @@ export function RobotsProvider({ children }) {
         validation: { status: validationBtc.ok && btcInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: validationBtc.report },
         trailing: rapportTrailing(signauxRef.current.BTCUSD, priceData.price, 0),
       });
+
+      // Position ouverte BTC transmise au graphique (affichage
+      // seulement, même mémoire que le rapport Trailing BTC).
+      btcInfo = {
+        ...btcInfo,
+        reperesGraphique: { position: positionOuverteGraphique(signauxRef.current.BTCUSD) },
+      };
 
       patchRobot(ROBOT_BTC, {
         dataSource: `${priceData.source || "Binance"} — ${priceData.status}`,

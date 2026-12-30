@@ -49,26 +49,97 @@ function pasEchelle(plage) {
   return 10 * puissance;
 }
 
-async function chargerOrderFlowOr(symbol) {
+// Timeframes du graphique (demande d'Ariirai, 29 décembre 2026) :
+// M1/M5/M15/H1 lus dans xm_candles (le pont envoie 200 bougies de
+// chaque), D1 reconstruit depuis les bougies 1h. AFFICHAGE
+// SEULEMENT : changer de timeframe ne change rien aux cycles ni
+// aux décisions du robot, qui continue comme avant.
+const TIMEFRAMES = ["M1", "M5", "M15", "H1", "D1"];
+const TF_XM = { M1: "1m", M5: "5m", M15: "15m", H1: "1h" };
+
+// Journée de trading Or : clôture 17h00 New York, même définition
+// que le PDH/PDL (lib/amd-strategy.js) — une bougie 1h à partir de
+// 17h00 NY appartient à la journée suivante.
+function jourTradingNy(date) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "America/New_York", hour: "2-digit", minute: "2-digit",
+    hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(date);
+  const get = (t) => parts.find((p) => p.type === t)?.value;
+  const minutes = Number(get("hour")) * 60 + Number(get("minute"));
+  const jour = `${get("year")}-${get("month")}-${get("day")}`;
+  if (minutes < 17 * 60) return jour;
+  const d = new Date(`${jour}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+// Bougies daily reconstruites depuis les 1h lues : OHLCV agrégés
+// par journée de trading. Limite honnête : le pont n'envoie que
+// 200 bougies 1h, donc environ 8 journées couvertes, la première
+// et la journée en cours peuvent être incomplètes — on le dit,
+// rien n'est inventé.
+function reconstruireDaily(candles1h) {
+  const parJour = new Map();
+  for (const c of candles1h) {
+    const t = Date.parse(c.time);
+    if (!Number.isFinite(t)) continue;
+    const jour = jourTradingNy(new Date(t));
+    if (!parJour.has(jour)) parJour.set(jour, []);
+    parJour.get(jour).push(c);
+  }
+  const jourCourant = jourTradingNy(new Date());
+  const jours = [...parJour.keys()].sort();
+  const candles = jours.map((jour) => {
+    const b = parJour.get(jour);
+    return {
+      time: b[0].time,
+      open: Number(b[0].open),
+      high: Math.max(...b.map((c) => Number(c.high))),
+      low: Math.min(...b.map((c) => Number(c.low))),
+      close: Number(b[b.length - 1].close),
+      volume: b.reduce((a, c) => a + (Number(c.volume) || 0), 0),
+      jour,
+      nb1h: b.length,
+      enCours: jour === jourCourant,
+    };
+  });
+  const incompletes = candles.filter((c) => !c.enCours && c.nb1h < 18).length;
+  const note =
+    `Daily reconstruit depuis les bougies 1h XM lues (journée = clôture 17h New York, ` +
+    `comme le PDH/PDL) : ${candles.length} journée(s) couverte(s)` +
+    `${incompletes ? `, dont ${incompletes} incomplète(s) en début d'historique` : ""}` +
+    `, journée en cours non terminée. Historique limité aux ~200 bougies 1h envoyées par le pont.`;
+  return { candles, note };
+}
+
+async function chargerOrderFlowOr(symbol, timeframe = "M5") {
   const limiteFuture = new Date(Date.now() + 60000).toISOString();
+  const estDaily = timeframe === "D1";
   const { data, error } = await supabase
     .from("xm_candles")
     .select("time,open,high,low,close,volume")
     .eq("symbol", symbol)
-    .eq("timeframe", "5m")
+    .eq("timeframe", estDaily ? "1h" : TF_XM[timeframe] || "5m")
     .lte("time", limiteFuture)
     .order("time", { ascending: false })
-    // 288 bougies M5 = 24 h d'historique, pour que les flèches ◀ ▶
-    // puissent vraiment décaler la fenêtre dans le passé (avant :
-    // 100 bougies, décalage vite bloqué, flèches « sans effet »).
-    .limit(288);
+    // M5 : 288 bougies = 24 h d'historique pour les flèches ◀ ▶.
+    // Autres timeframes : 200, ce que le pont envoie.
+    .limit(timeframe === "M5" ? 288 : 200);
   if (error) throw new Error(`Supabase xm_candles : ${error.message}`);
-  const candles = (data || []).slice().reverse();
-  const flux = analyserOrderFlowProfile(candles);
+  const lues = (data || []).slice().reverse();
+  const { candles, note: noteDaily } = estDaily
+    ? reconstruireDaily(lues)
+    : { candles: lues, note: null };
+  // Mêmes définitions de calcul sur chaque timeframe (delta estimé
+  // — XM, POC/Value Area) ; en daily, minimum abaissé car seules
+  // quelques journées sont couvertes.
+  const options = estDaily ? { minBougies: 2 } : {};
+  const flux = analyserOrderFlowProfile(candles, options);
   if (!flux.ok) throw new Error(flux.raison || "Order flow Or indisponible");
-  // Profil/POC/biais inchangés : calculés sur les 100 dernières bougies
-  // comme avant ; seul l'historique affiché du graphique s'allonge.
-  const fluxRecent = analyserOrderFlowProfile(candles.slice(-100));
+  // Profil/POC/biais : calculés sur les 100 dernières bougies du
+  // timeframe affiché (toutes en daily).
+  const fluxRecent = analyserOrderFlowProfile(candles.slice(-100), options);
   // Confirmation proxy or réel (PAXG Binance, vrais trades) : ne lève
   // jamais, { ok:false } si Binance est muet. Confirmation seulement,
   // jamais un déclencheur ni un veto.
@@ -87,6 +158,7 @@ async function chargerOrderFlowOr(symbol) {
     proxy, // vrais trades PAXG Binance, étiquetés proxy/confirmation
     heatmap: null, // XM ne donne pas le carnet d'ordres
     biais: fluxRecent.biais,
+    noteDaily,
     fetchedAt: Date.now(),
   };
 }
@@ -95,6 +167,8 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const estOr = symbol === "XAUUSD";
   const [data, setData] = useState(null);
   const [erreur, setErreur] = useState(null);
+  // Timeframe affiché (affichage seulement) ; M5 par défaut.
+  const [tf, setTf] = useState("M5");
   // Vue du graphique façon TradingView : nombre de bougies visibles et
   // décalage en bougies depuis la fin (0 = direct). Le rafraîchissement
   // 10 s ne touche pas à cette vue.
@@ -141,7 +215,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
 
   const charger = useCallback(async () => {
     try {
-      const d = estOr ? await chargerOrderFlowOr(symbol) : await chargerOrderFlowBtc();
+      const d = estOr ? await chargerOrderFlowOr(symbol, tf) : await chargerOrderFlowBtc(tf);
       setData(d);
       setErreur(null);
     } catch (err) {
@@ -149,7 +223,12 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
       // sinon on affiche indisponible. Jamais de chiffres inventés.
       setErreur(err.message || "Source Order Flow indisponible");
     }
-  }, [estOr, symbol]);
+  }, [estOr, symbol, tf]);
+
+  const changerTf = useCallback((nouveau) => {
+    setTf(nouveau);
+    setVue({ nb: 60, decalage: 0 }); // vue directe sur le nouveau timeframe
+  }, []);
 
   useEffect(() => {
     charger();
@@ -165,7 +244,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const header = (
     <div className="dia-panel-header">
       <span className="dia-panel-title">
-        📊 Order Flow {estOr ? "Or" : "BTC"} — {etiquette}
+        📊 Order Flow {estOr ? "Or" : "BTC"} {tf} — {etiquette}
       </span>
       <span className="dia-price-tag">{livePrice ? fmtPrix(livePrice) : "--"}</span>
     </div>
@@ -261,7 +340,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   // n'est PAS élargie pour les faire entrer (ne pas aggraver le
   // « tout bouge ») : un repère hors de la fenêtre visible
   // n'est simplement pas dessiné, rien d'inventé.
-  const reperes = estOr ? info?.reperesGraphique : null;
+  const reperes = info?.reperesGraphique || null;
   const dansFenetre = (p) => p != null && Number.isFinite(Number(p))
     && Number(p) >= bas - marge && Number(p) <= haut + marge;
   const lignesDaily = reperes?.pdhPdl
@@ -273,6 +352,20 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
     : [];
   const zonesH1 = (reperes?.zonesH1 || []).slice(0, 3)
     .filter((z) => z && dansFenetre((Number(z.bas) + Number(z.haut)) / 2));
+  // Position ouverte du robot (Or et BTC, demande d'Ariirai) :
+  // signal EXECUTED non fermé de la mémoire des signaux, transmis
+  // par robots-context.jsx. Lignes entrée / stop-loss /
+  // take-profit étiquetées avec prix, sur tous les timeframes,
+  // seulement si dans la fenêtre visible (échelle non élargie).
+  // Aucune position en mémoire = rien dessiné, rien d'inventé.
+  const position = reperes?.position || null;
+  const lignesPosition = position
+    ? [
+        { label: `Entrée ${position.sens || ""}${position.strategie ? ` ${position.strategie}` : ""}`, prix: position.entree, couleur: "#ffffff", tirets: null },
+        { label: "Stop-loss", prix: position.sl, couleur: "#ff4d6d", tirets: "8 4" },
+        { label: "Take-profit", prix: position.tp, couleur: "#22ff88", tirets: "8 4" },
+      ].filter((l) => dansFenetre(l.prix))
+    : [];
 
   return (
     <div className="dia-panel dia-of-panel">
@@ -296,7 +389,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
           <strong style={{ color: derniere.cvd >= 0 ? "#22ff88" : "#c084fc" }}>
             {derniere.cvd.toFixed(decimalesFlux)}
           </strong>
-          <small>Delta dernière bougie M5 : {derniere.delta >= 0 ? "+" : ""}{derniere.delta.toFixed(decimalesFlux)}</small>
+          <small>Delta dernière bougie {tf} : {derniere.delta >= 0 ? "+" : ""}{derniere.delta.toFixed(decimalesFlux)}</small>
         </div>
         <div className="dia-of-card">
           <span>Volume Profile ({etiquette})</span>
@@ -311,6 +404,16 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
       </div>
 
       <div className="dia-of-controls">
+        {TIMEFRAMES.map((t) => (
+          <button key={t} type="button" onClick={() => changerTf(t)}
+            className={tf === t ? "dia-of-reset-actif" : ""}
+            title={`Afficher le graphique en ${t} (affichage seulement, décision du robot inchangée)`}>
+            {t}
+          </button>
+        ))}
+        <span className="dia-of-vue-info">timeframe affichage seulement — le robot décide comme avant</span>
+      </div>
+      <div className="dia-of-controls">
         <button type="button" onClick={() => zoomer(0.75)} title="Agrandir (zoom +)">＋ Zoom</button>
         <button type="button" onClick={() => zoomer(1.33)} title="Réduire (zoom −)">－ Zoom</button>
         <button type="button" onClick={() => decaler(pasFleche)} disabled={decalage >= decalageMax && nbVisible <= 30}
@@ -323,7 +426,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         <span className="dia-of-vue-info">
           {enDirect
             ? `${nbVisible} bougies · en direct · ◀ = passé, molette = zoom, glisser = décaler`
-            : `⚠️ Vue décalée : ${fmtHeure(candles[0]?.time)} → ${fmtHeure(derniere?.time)} (Polynésie)${decalage >= decalageMax ? " · début de l'historique chargé (24 h)" : ""} — pas en direct, cliquez ⟲ Direct`}
+            : `⚠️ Vue décalée : ${fmtHeure(candles[0]?.time)} → ${fmtHeure(derniere?.time)} (Polynésie)${decalage >= decalageMax ? " · début de l'historique chargé" : ""} — pas en direct, cliquez ⟲ Direct`}
         </span>
       </div>
       <div className="dia-of-vue-info" style={{ marginBottom: 8 }}>
@@ -333,8 +436,14 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         puis le prix est revenu dans le range (SH au-dessus, SB en dessous).
         Lignes pointillées cyan = liquidité (plus haut / plus bas récents), orange = POC.
         {estOr
-          ? "Pour l'Or, ces mêmes bulles servent de confirmation renforcée des signaux AMD/ICT (estimé — XM), jamais de déclencheur seul. Lignes PDH (rose), 50 % daily (jaune) et PDL (verte) = bougie daily de la veille ; bandes translucides = zones H1 FVG/order block les plus proches du robot (ligne pointillée = 50 % du FVG), affichées seulement si elles sont dans la fenêtre visible."
+          ? "Pour l'Or, ces mêmes bulles servent de confirmation renforcée des signaux AMD/ICT (estimé — XM), jamais de déclencheur seul. Lignes PDH (rose), 50 % daily (jaune) et PDL (verte) = bougie daily de la veille ; bandes translucides = zones H1 FVG/order block les plus proches du robot (ligne pointillée = 50 % du FVG), affichées seulement si elles sont dans la fenêtre visible, sur tous les timeframes."
           : "Affichage seulement, pas un signal de trade."}
+        {` Order flow, bulles et POC recalculés sur le timeframe affiché (${tf}), mêmes définitions ; changer de timeframe ne change rien à la décision du robot.`}
+        {position
+          ? ` Position ouverte du robot (mémoire des signaux, signal ${position.id}) : ligne blanche = entrée ${position.sens || ""}, rouge = stop-loss, verte = take-profit, prix étiquetés, visibles sur tous les timeframes si dans la fenêtre.`
+          : " Aucune position ouverte dans la mémoire des signaux : aucune ligne de position dessinée."}
+        {estOr && tf === "D1" && data.noteDaily ? ` ${data.noteDaily}` : ""}
+        {!estOr && tf === "D1" ? " Daily BTC : bougies journalières Binance (journée UTC)." : ""}
       </div>
 
       <svg
@@ -456,6 +565,17 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
             </g>
           );
         })}
+        {/* Position ouverte du robot : entrée / SL / TP de la mémoire */}
+        {lignesPosition.map((l) => (
+          <g key={`position-${l.label}`}>
+            <line x1={x0} x2={x1} y1={yPrix(l.prix)} y2={yPrix(l.prix)}
+              stroke={l.couleur} strokeWidth="2" strokeDasharray={l.tirets || undefined} opacity="0.95" />
+            <text x={x0 + 330} y={yPrix(l.prix) - 4} fill={l.couleur}
+              fontSize="11" fontWeight="800">
+              {l.label} {fmtAxe(l.prix, estOr, pasAxe)}
+            </text>
+          </g>
+        ))}
         {/* Prix actuel en évidence sur l'échelle */}
         {prixActuel != null && yActuel != null && (
           <g>
@@ -523,7 +643,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
               fill={l.prix === data.poc ? "#f59e0b" : "rgba(94,231,255,0.55)"} />
           ))}
         <text x={profX} y={yPrix0 + 4} fill="#9fc3e0" fontSize="11">Volume Profile</text>
-        <text x={x0} y={yVol0 - 4} fill="#9fc3e0" fontSize="11">Volume M5</text>
+        <text x={x0} y={yVol0 - 4} fill="#9fc3e0" fontSize="11">Volume {tf}</text>
         <text x={x0} y={yCvd0 - 6} fill="#9fc3e0" fontSize="11">
           CVD {estOr ? "estimé — XM" : "réel — Binance"}
         </text>
@@ -536,7 +656,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
             {fmtHeure(c.time)}
           </text>
         ))}
-        <text x={x0} y={H - 4} fill="#6f9cc4" fontSize="10">Heures de Polynésie (Pacific/Tahiti) · bougies M5</text>
+        <text x={x0} y={H - 4} fill="#6f9cc4" fontSize="10">Heures de Polynésie (Pacific/Tahiti) · bougies {tf}</text>
       </svg>
 
       <div className="dia-of-grid">
