@@ -52,6 +52,67 @@ function resultatSignal(s) {
   return v == null || v === "" ? null : `${Number(v) >= 0 ? "+" : ""}${v} USD`;
 }
 
+// Bilan discipline (2026-12-29) : affichage seulement, aucune décision
+// automatique. Lit les trades fermés avec pnl enregistré en base ;
+// les signaux sans pnl sont exclus des statistiques et comptés à part.
+function pnlSignal(s) {
+  const v = s.pnl ?? s.resultat ?? s.profit ?? null;
+  if (v == null || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function statsTrades(trades) {
+  const n = trades.length;
+  if (!n) return null;
+  const gains = trades.filter((t) => t.pnl > 0);
+  const pertes = trades.filter((t) => t.pnl < 0);
+  const total = trades.reduce((a, t) => a + t.pnl, 0);
+  return {
+    n,
+    reussite: Math.round((gains.length / n) * 100),
+    gainMoyen: gains.length ? gains.reduce((a, t) => a + t.pnl, 0) / gains.length : null,
+    perteMoyenne: pertes.length ? pertes.reduce((a, t) => a + t.pnl, 0) / pertes.length : null,
+    total,
+    meilleur: Math.max(...trades.map((t) => t.pnl)),
+    pire: Math.min(...trades.map((t) => t.pnl)),
+  };
+}
+function fmtUsd(v) {
+  return v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)} $`;
+}
+function ligneStats(label, st) {
+  if (!st) return `${label} : aucun trade fermé avec résultat enregistré.`;
+  return `${label} : ${st.n} trade(s) fermé(s), réussite ${st.reussite} %, total ${fmtUsd(st.total)}, gain moyen ${fmtUsd(st.gainMoyen)}, perte moyenne ${fmtUsd(st.perteMoyenne)}, meilleur ${fmtUsd(st.meilleur)}, pire ${fmtUsd(st.pire)}.`;
+}
+function sessionTahiti(s) {
+  const brut = s.cree_le || s.created_at;
+  if (!brut) return null;
+  const d = new Date(brut);
+  if (Number.isNaN(d.getTime())) return null;
+  const h = Number(d.toLocaleString("fr-FR", { timeZone: "Pacific/Tahiti", hour: "2-digit", hour12: false }));
+  if (h >= 22 || h < 4) return "Londres (22h–4h30 Tahiti)";
+  if (h >= 4 && h < 11) return "New York (4h30–11h Tahiti)";
+  return "Hors sessions (11h–22h Tahiti)";
+}
+function trancheScore(s) {
+  const m = /SCORE_PCT=([0-9]+(?:\.[0-9]+)?)/.exec(s.commentaire_ia || "");
+  if (!m) return "Sans score enregistré";
+  const v = Number(m[1]);
+  if (v < 70) return "Score < 70 %";
+  if (v < 80) return "Score 70–79 %";
+  if (v < 90) return "Score 80–89 %";
+  return "Score 90 % et +";
+}
+function regrouper(trades, cle) {
+  const map = new Map();
+  trades.forEach((t) => {
+    const k = cle(t.s) || "Non classé";
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(t);
+  });
+  return [...map.entries()].sort((a, b) => b[1].length - a[1].length);
+}
+
 export default function RobotScreen({ symbol }) {
   const {
     robots,
@@ -289,7 +350,7 @@ export default function RobotScreen({ symbol }) {
           <div className="dia-panel">
             <div className="dia-panel-header">
               <span className="dia-panel-title">🧠 Mémoire — signaux {symbol}</span>
-              <span className="dia-count-badge">{robot.signaux.length} affichés / {robot.stats.total ?? robot.signaux.length} au total</span>
+              <span className="dia-count-badge">{Math.min(robot.signaux.length, 20)} affichés / {robot.stats.total ?? robot.signaux.length} au total</span>
             </div>
             {robot.signauxError ? (
               <div className="dia-agent-msg" style={{ color: "#ff4d6d" }}>Erreur : {robot.signauxError}</div>
@@ -297,7 +358,7 @@ export default function RobotScreen({ symbol }) {
               <div className="dia-agent-msg">Aucun signal {symbol} enregistré.</div>
             ) : (
               <div className="dia-risk-list">
-                {robot.signaux.map((s) => {
+                {robot.signaux.slice(0, 20).map((s) => {
                   const score = scoreSignal(s);
                   const resultat = resultatSignal(s);
                   return (
@@ -325,6 +386,42 @@ export default function RobotScreen({ symbol }) {
               Historique gardé en base pour que le robot apprenne de ses erreurs. Le résultat financier n'est affiché que s'il est enregistré.
             </div>
           </div>
+
+          {(() => {
+            const fermes = robot.signaux
+              .map((s) => ({ s, pnl: pnlSignal(s) }))
+              .filter((t) => t.pnl != null);
+            const sansResultat = robot.signaux.length - fermes.length;
+            const st = statsTrades(fermes);
+            return (
+              <div className="dia-panel">
+                <div className="dia-panel-header">
+                  <span className="dia-panel-title">📊 Bilan discipline — {symbol}</span>
+                  <span className="dia-count-badge">{fermes.length} fermé(s) avec résultat</span>
+                </div>
+                <div className="dia-agent-msg">
+                  {fermes.length < 10
+                    ? `Pas encore assez de trades pour conclure : ${fermes.length} trade(s) fermé(s) avec résultat enregistré sur les ${robot.signaux.length} signaux lus. On laisse la mémoire se remplir avant d'ajuster les seuils.`
+                    : "Bilan lu dans la mémoire du robot, pour ajuster les seuils sur des preuves. Affichage seulement : aucune décision automatique n'est modifiée."}
+                </div>
+                <div className="dia-risk-list" style={{ marginTop: 8 }}>
+                  <div className="dia-risk-item"><span>{ligneStats(symbol, st)}</span></div>
+                  {regrouper(fermes, (s) => s.strategy || "Stratégie non enregistrée").map(([label, trades]) => (
+                    <div key={label} className="dia-risk-item"><span>{ligneStats(label, statsTrades(trades))}</span></div>
+                  ))}
+                  {regrouper(fermes, trancheScore).map(([label, trades]) => (
+                    <div key={label} className="dia-risk-item"><span>{ligneStats(label, statsTrades(trades))}</span></div>
+                  ))}
+                  {regrouper(fermes, sessionTahiti).map(([label, trades]) => (
+                    <div key={label} className="dia-risk-item"><span>{ligneStats(label, statsTrades(trades))}</span></div>
+                  ))}
+                </div>
+                <div className="dia-agent-msg" style={{ marginTop: 8 }}>
+                  {sansResultat} signal(aux) sans résultat enregistré, exclus des statistiques. Sessions selon l'heure de création en heure de Polynésie.
+                </div>
+              </div>
+            );
+          })()}
         </aside>
 
         <main className="dia-center">

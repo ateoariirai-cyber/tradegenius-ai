@@ -164,7 +164,9 @@ export function RobotsProvider({ children }) {
       .select("*")
       .eq("symbol", symbol)
       .order("cree_le", { ascending: false })
-      .limit(20);
+      // 200 signaux : les 20 derniers s'affichent dans la mémoire,
+      // l'ensemble sert au bilan discipline (affichage seulement).
+      .limit(200);
     if (error) {
       patchRobot(symbol, { signauxError: error.message });
     } else {
