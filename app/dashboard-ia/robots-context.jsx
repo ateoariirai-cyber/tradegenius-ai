@@ -34,7 +34,7 @@ import { calculateAllIndicators } from "../../lib/indicators-engine";
 import { evaluateBtcTrend } from "../../lib/btc-trend-strategy";
 import { fetchXauPrice, fetchXauHistorical } from "../../lib/xau-data";
 import { evaluateAmdGold, evaluateIctGoldPetitTrade, niveauxPdhPdl } from "../../lib/amd-strategy";
-import { analyserOrderFlowProfile, fluxConfirmeSignal } from "../../lib/orderflow-profile";
+import { analyserOrderFlowProfile, fluxConfirmeSignal, confirmationOrderFlowRenforcee } from "../../lib/orderflow-profile";
 import { checkRiskGuardianVeto } from "../../lib/risk-engine";
 import { checkNews } from "../../lib/news-intelligence-agent";
 import { chargerProxyOr, texteProxyOr } from "../../lib/paxg-proxy";
@@ -491,6 +491,12 @@ export function RobotsProvider({ children }) {
 
       // Order Flow + Volume Profile : analyse propre, prise en compte
       // par le robot. Un flux franchement contraire bloque le signal.
+      // Confirmation renforcée approuvée par Ariirai le 2026-12-29 :
+      // absorption/sweep récents (mêmes définitions que les bulles
+      // du graphique) et position prix/POC cohérents renforcent le
+      // score du signal AMD/ICT existant (+5 chacun, plafonné au
+      // score max de la stratégie). Jamais un déclencheur seul :
+      // sans signal AMD/ICT, rien ne part. Flux Or estimé — XM.
       const flux = analyserOrderFlowProfile(candlesM5);
       if (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") {
         const confirmation = fluxConfirmeSignal(flux, goldInfo.signal);
@@ -501,7 +507,13 @@ export function RobotsProvider({ children }) {
             entry: null, sl: null, tp: null,
           };
         } else {
-          goldInfo = { ...goldInfo, reason: `${goldInfo.reason} + order flow confirmé (${flux.raison})` };
+          const renfort = confirmationOrderFlowRenforcee(flux, candlesM5, goldInfo.signal, priceData.price);
+          const scoreMax = goldInfo.ictPetitTrade ? 100 : 125;
+          goldInfo = {
+            ...goldInfo,
+            score: goldInfo.score == null ? goldInfo.score : Math.min(goldInfo.score + renfort.points, scoreMax),
+            reason: `${goldInfo.reason} + order flow confirmé (${flux.raison}) + ${renfort.texte}`,
+          };
         }
       }
 
@@ -558,10 +570,10 @@ export function RobotsProvider({ children }) {
         news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: news.reason },
         liquidity: { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `${goldInfo.reason} | ${veilleOr.texte}` },
         volume: flux.ok
-          ? { status: "ok", report: `Volume Profile M5 : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc}` }
+          ? { status: "ok", report: `Volume Profile M5 (estimé — XM) : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc}` }
           : { status: "idle", report: flux.raison },
         strategie: flux.ok
-          ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow : ${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` }
+          ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` }
           : { status: "idle", report: `${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` },
         market: { status: "ok", report: `Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, RSI H1 ${indicators?.rsi14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc}.` },
         trailing: { status: "idle", report: "Gestion des positions par position_manager.py sur le PC/MT5 : break-even à 1R, trailing dès 1,3R à 0,8R. Le site ne déplace pas les stops." },

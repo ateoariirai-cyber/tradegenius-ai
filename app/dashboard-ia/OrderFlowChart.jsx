@@ -12,7 +12,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
-import { analyserOrderFlowProfile } from "../../lib/orderflow-profile";
+import { analyserOrderFlowProfile, detecterAbsorptions, detecterSweeps } from "../../lib/orderflow-profile";
 import { chargerOrderFlowBtc } from "../../lib/btc-orderflow";
 import { chargerProxyOr } from "../../lib/paxg-proxy";
 
@@ -240,58 +240,13 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
     ? Math.max(...data.heatmap.asks.map((l) => l.qte), ...data.heatmap.bids.map((l) => l.qte), 1e-9)
     : 1;
 
-  // Absorption (affichage seulement, jamais un déclencheur de trade) :
-  // fort delta agressif contre un extrême, volume élevé, mais le prix
-  // ne progresse pas et la mèche rejette. BTC : delta réel Binance.
-  // Or : delta estimé XM, étiqueté comme estimé dans la légende.
-  // Haut : achats agressifs absorbés en haut (delta > 0, longue mèche
-  // haute, clôture sans progression). Bas : ventes agressives
-  // absorbées en bas (delta < 0, longue mèche basse, clôture qui tient).
-  const volumesTries = candles.map((c) => c.volume).sort((a, b) => a - b);
-  const volMedian = volumesTries[Math.floor(volumesTries.length / 2)] || 1e-9;
-  const absorptions = candles.flatMap((c, i) => {
-    const plage = c.high - c.low;
-    if (!(plage > 0) || !(c.volume > 0) || c.delta == null) return [];
-    const ratioDelta = c.delta / c.volume;
-    const forceVolume = c.volume / Math.max(volMedian, 1e-9);
-    // Seuils assouplis le 2026-12-28 : les anciens (volume ≥ 1,3×,
-    // |delta| ≥ 0,25, mèche ≥ 35 %) ne laissaient presque jamais de
-    // bulle visible, Ariirai ne les voyait pas.
-    if (forceVolume < 1.15 || Math.abs(ratioDelta) < 0.2) return [];
-    const mecheHaute = c.high - Math.max(c.open, c.close);
-    const mecheBasse = Math.min(c.open, c.close) - c.low;
-    const progression = (c.close - c.open) / plage;
-    const intensite = Math.min(Math.abs(ratioDelta) * forceVolume, 3);
-    if (ratioDelta > 0 && mecheHaute >= 0.3 * plage && progression <= 0.3) {
-      return [{ i, type: "haut", prix: c.high, intensite }];
-    }
-    if (ratioDelta < 0 && mecheBasse >= 0.3 * plage && progression >= -0.3) {
-      return [{ i, type: "bas", prix: c.low, intensite }];
-    }
-    return [];
-  });
-  // Sweep de liquidité (affichage seulement) : la mèche dépasse le
-  // plus haut (ou plus bas) des 20 bougies précédentes — là où les
-  // stops s'accumulent — puis la bougie clôture de retour dans le
-  // range. Bulle jaune au-dessus de la mèche pour un sweep haut,
-  // en dessous pour un sweep bas. Calculé sur tout l'historique
-  // chargé, affiché sur la fenêtre visible.
-  const sweeps = candles.flatMap((c, i) => {
-    const gi = debutFenetre + i;
-    const precedentes = toutes.slice(Math.max(0, gi - 20), gi);
-    if (precedentes.length < 10) return [];
-    const hautRecent = Math.max(...precedentes.map((p) => p.high));
-    const basRecent = Math.min(...precedentes.map((p) => p.low));
-    const plage = c.high - c.low;
-    if (!(plage > 0)) return [];
-    if (c.high > hautRecent && c.close < hautRecent) {
-      return [{ i, type: "haut", prix: c.high, depassement: (c.high - hautRecent) / plage }];
-    }
-    if (c.low < basRecent && c.close > basRecent) {
-      return [{ i, type: "bas", prix: c.low, depassement: (basRecent - c.low) / plage }];
-    }
-    return [];
-  });
+  // Absorption et sweep : définitions partagées avec la décision
+  // (lib/orderflow-profile.js, mêmes seuils). Bulles sur la fenêtre
+  // visible ; pour l'Or, la même détection sert aussi de
+  // confirmation renforcée des signaux AMD/ICT (jamais déclencheur
+  // seul, flux estimé — XM). BTC : affichage seulement.
+  const absorptions = detecterAbsorptions(candles);
+  const sweeps = detecterSweeps(toutes, debutFenetre).filter((s) => s.i < candles.length);
   // Liquidité : plus haut / plus bas récents de la fenêtre affichée
   // (zones où les stops s'accumulent), en plus du POC/Value Area.
   const liqHaut = Math.max(...candles.map((c) => c.high));
@@ -355,7 +310,9 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         🟡 Bulles jaunes SH/SB = sweep de liquidité : la mèche a dépassé le plus haut/bas des 20 bougies précédentes
         puis le prix est revenu dans le range (SH au-dessus, SB en dessous).
         Lignes pointillées cyan = liquidité (plus haut / plus bas récents), orange = POC.
-        Affichage seulement, pas un signal de trade.
+        {estOr
+          ? "Pour l'Or, ces mêmes bulles servent de confirmation renforcée des signaux AMD/ICT (estimé — XM), jamais de déclencheur seul."
+          : "Affichage seulement, pas un signal de trade."}
       </div>
 
       <svg
