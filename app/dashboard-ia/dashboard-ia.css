@@ -757,31 +757,53 @@ input[type="number"] { border-radius: 999px !important; }
    de doublon. Page Or inchangée, stratégies/agents/design
    inchangés. */
 .dia-of-chart-wrap { position: relative; }
+/* Encore réduite dans la colonne du Volume Profile (demandé
+   par Ariirai, 30 décembre 2026) : le graphique fait 1400 de
+   large, le Volume Profile commence à x=1130 (80,7 %) et ses
+   barres vont jusqu'à x=1380 (98,6 %). La barre manuelle est
+   donc calée entre 80,9 % et 98,4 % : elle tient dans cette
+   colonne, sans déborder sur les bougies. Prix, Je confirme
+   et la note sont empilés, BUY/SELL côte à côte en tout
+   petit. Confirmation obligatoire, SL/TP automatiques,
+   risque 3 $, graphique inchangé. */
 .dia-manuel-overlay {
-  position: absolute; right: 8px; bottom: 8px; z-index: 5;
-  display: flex; flex-wrap: wrap; align-items: center;
-  justify-content: flex-end; gap: 4px;
-  max-width: min(360px, calc(100% - 16px));
-  padding: 3px 6px; border-radius: 8px;
+  position: absolute; left: 80.9%; right: 1.6%; bottom: 4px; z-index: 5;
+  display: grid; grid-template-columns: 1fr 1fr;
+  align-items: center; gap: 3px;
+  padding: 4px; border-radius: 8px;
   background: rgba(2, 12, 28, 0.78);
   border: 1px solid rgba(94, 231, 255, 0.35);
   backdrop-filter: blur(3px);
-  font-size: 10px; color: #dceeff;
+  font-size: 9px; line-height: 1.2; color: #dceeff;
+  box-sizing: border-box;
 }
-.dia-manuel-overlay-titre { font-weight: 700; white-space: nowrap; }
+.dia-manuel-overlay-titre {
+  grid-column: 1 / -1; font-weight: 700; text-align: center;
+  overflow-wrap: break-word;
+}
 .dia-manuel-overlay-confirm {
-  display: inline-flex; align-items: center; gap: 3px;
-  white-space: nowrap; cursor: pointer;
+  grid-column: 1 / -1;
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: 3px; text-align: center; cursor: pointer;
+}
+.dia-manuel-overlay-confirm input {
+  margin: 0; width: 11px; height: 11px; flex: none;
 }
 .dia-manuel-overlay-btn {
-  border: 0; border-radius: 6px; cursor: pointer;
-  padding: 3px 9px; font-size: 10px; font-weight: 800; color: #fff;
+  border: 0; border-radius: 6px; cursor: pointer; min-width: 0;
+  padding: 3px 2px; font-size: 9px; font-weight: 800; color: #fff;
 }
 .dia-manuel-overlay-buy { background: linear-gradient(90deg, #00b894, #00e6a8); }
 .dia-manuel-overlay-sell { background: linear-gradient(90deg, #c92a52, #ff4d6d); }
 .dia-manuel-overlay-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.dia-manuel-overlay-note { color: #9fc3e0; white-space: nowrap; font-size: 9.5px; }
-.dia-manuel-overlay-msg { flex-basis: 100%; color: #9fc3e0; font-size: 9.5px; text-align: right; }
+.dia-manuel-overlay-note {
+  grid-column: 1 / -1; color: #9fc3e0; font-size: 8.5px;
+  text-align: center; overflow-wrap: break-word;
+}
+.dia-manuel-overlay-msg {
+  grid-column: 1 / -1; color: #9fc3e0; font-size: 8.5px;
+  text-align: center; overflow-wrap: break-word;
+}
 @media (min-width: 1100px) {
   .dia-btc-root .dia-of-panel { grid-column: 1; grid-row: 7; }
   .dia-btc-root .dia-agents-panel { grid-column: 2; grid-row: 7; }
