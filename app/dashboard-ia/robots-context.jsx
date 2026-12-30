@@ -156,6 +156,9 @@ export function RobotsProvider({ children }) {
 
   // Commun aux deux robots.
   const [xmBalance, setXmBalance] = useState(null);
+  // Date du dernier snapshot de solde : sert à la surveillance de
+  // santé (âge du pont/exécuteur prouvable depuis la base).
+  const [xmBalanceAt, setXmBalanceAt] = useState(null);
   const [agentControls, setAgentControls] = useState({});
   // Rapports des 9 agents en direct, par robot, et mémoire en base :
   // agent_reports existe depuis le 2026-12-28. L'écran lit le direct
@@ -199,10 +202,13 @@ export function RobotsProvider({ children }) {
   const chargerCapital = useCallback(async () => {
     const { data } = await supabase
       .from("account_snapshots")
-      .select("balance")
+      .select("balance,created_at")
       .order("created_at", { ascending: false })
       .limit(1);
-    if (data && data.length > 0) setXmBalance(Number(data[0].balance));
+    if (data && data.length > 0) {
+      setXmBalance(Number(data[0].balance));
+      setXmBalanceAt(data[0].created_at || null);
+    }
   }, []);
 
   // Signaux et statistiques filtrés par symbole : chaque robot ne voit
@@ -923,6 +929,7 @@ export function RobotsProvider({ children }) {
     robots,
     goldPaused,
     xmBalance,
+    xmBalanceAt,
     agentControls,
     rapportsAgents,
     chargerCapital,

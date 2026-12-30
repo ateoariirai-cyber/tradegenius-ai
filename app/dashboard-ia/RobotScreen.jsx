@@ -118,11 +118,30 @@ function regrouper(trades, cle) {
   return [...map.entries()].sort((a, b) => b[1].length - a[1].length);
 }
 
+// Surveillance de santé (2026-12-29) : le robot dit en clair quand
+// il est malade au lieu de faire semblant. Affichage honnête
+// seulement, aucun nouveau blocage de trade.
+function ageMinutes(valeur, maintenant) {
+  if (!valeur) return null;
+  const t = new Date(valeur).getTime();
+  if (!Number.isFinite(t)) return null;
+  return (maintenant - t) / 60000;
+}
+function texteAge(min) {
+  if (min == null) return "âge inconnu";
+  if (min < -1) return `dans le futur de ${Math.round(-min)} min`;
+  if (min < 1) return "à l'instant";
+  if (min < 60) return `il y a ${Math.round(min)} min`;
+  return `il y a ${Math.floor(min / 60)} h ${String(Math.round(min % 60)).padStart(2, "0")}`;
+}
+
 export default function RobotScreen({ symbol }) {
   const {
     robots,
     goldPaused,
     xmBalance,
+    xmBalanceAt,
+    rapportsAgents,
     agentControls,
     toggleAgent,
     setAuto,
@@ -177,6 +196,37 @@ export default function RobotScreen({ symbol }) {
       setManualSending(false);
     }
   };
+
+  // Horloge santé : réévalue les âges toutes les 30 s.
+  const [maintenant, setMaintenant] = useState(() => Date.now());
+  useEffect(() => {
+    const iv = setInterval(() => setMaintenant(Date.now()), 30000);
+    return () => clearInterval(iv);
+  }, []);
+
+  const derniereM5 = robot.bougiesM5?.[robot.bougiesM5.length - 1];
+  const ageM5 = ageMinutes(derniereM5?.time, maintenant);
+  const donneesFutures = ageM5 != null && ageM5 < -1;
+  const donneesFigees = /STALE|ERROR|UNAVAILABLE/.test(robot.dataSource || "") || (ageM5 != null && ageM5 > 15);
+  const rapports = Object.values(rapportsAgents?.[symbol] || {});
+  const dernierCycle = rapports.reduce((max, r) => {
+    const t = new Date(r.cree_le).getTime();
+    return Number.isFinite(t) && t > max ? t : max;
+  }, 0);
+  const ageCycle = dernierCycle ? (maintenant - dernierCycle) / 60000 : null;
+  const rapportNews = (rapportsAgents?.[symbol] || {})[estOr ? "news_intelligence" : "btc_news"];
+  const calendrierRepond = rapportNews && (rapportNews.status === "ok" || rapportNews.status === "veto");
+  const dernierSignal = robot.signaux?.[0];
+  const dernierExecute = (robot.signaux || []).find((s) => s.status === "EXECUTED" || s.status === "CLOSED");
+  const ageSnapshot = ageMinutes(xmBalanceAt, maintenant);
+  const alertesSante = [
+    donneesFutures ? "bougies datées dans le futur (pont PC à l'heure serveur XM)" : null,
+    donneesFigees && !donneesFutures ? "données figées ou pont muet" : null,
+    ageCycle == null ? "aucun cycle agents encore lu sur cette page" : ageCycle > 2 ? "rapports agents vieux (page fermée ou cycle arrêté)" : null,
+    !calendrierRepond ? "calendrier économique muet ou non confirmé" : null,
+    robot.signauxError ? "mémoire des signaux illisible" : null,
+  ].filter(Boolean);
+  const santeOk = alertesSante.length === 0;
 
   const signalCouleur =
     info?.signal === "BUY" ? "#00e6a8"
@@ -266,6 +316,25 @@ export default function RobotScreen({ symbol }) {
         {xmBalance != null && <> — Capital XM (commun) : <strong>{xmBalance.toFixed(2)} USD</strong></>}
         {robot.lastAutoRun && <> — Dernier auto-refresh : {robot.lastAutoRun.toLocaleTimeString()}</>}
       </div>
+
+      <section className="dia-panel" style={{ marginBottom: 12, borderColor: santeOk ? "rgba(0,230,168,0.55)" : "rgba(255,77,109,0.65)" }}>
+        <div className="dia-panel-header">
+          <span className="dia-panel-title">🩺 Santé du robot — {symbol}</span>
+          <span className="dia-price-tag" style={{ color: santeOk ? "#00e6a8" : "#ff4d6d" }}>
+            {santeOk ? "🟢 Tout répond" : `🔴 ${alertesSante.join(" · ")}`}
+          </span>
+        </div>
+        <div className="dia-risk-list">
+          <div className="dia-risk-item"><span>Données {estOr ? "Or XM" : "BTC Binance"} : {robot.dataSource} ; dernière bougie M5 {derniereM5?.time ? `${heureTahiti(derniereM5.time)}, ${texteAge(ageM5)}` : "non lue sur cette page"}{donneesFutures ? " — FUTUR, pont à corriger" : donneesFigees ? " — FIGÉ, vérifier pont PC / fenêtre noire / veille" : " — LIVE"}.</span></div>
+          <div className="dia-risk-item"><span>Cycle agents : {dernierCycle ? `dernier rapport ${heureTahiti(new Date(dernierCycle).toISOString())}, ${texteAge(ageCycle)}` : "aucun rapport lu sur cette page (les cycles dépendent des pages ouvertes)"}.</span></div>
+          <div className="dia-risk-item"><span>Calendrier économique : {calendrierRepond ? `répond — ${rapportNews.report}` : rapportNews ? `muet ou non confirmé — ${rapportNews.report}` : "pas encore lu ce cycle"}.</span></div>
+          <div className="dia-risk-item"><span>Mémoire : {robot.signauxError ? `illisible — ${robot.signauxError}` : `${robot.signaux.length} signal(aux) lu(s)${dernierSignal ? `, dernier ${heureTahiti(dernierSignal.cree_le || dernierSignal.created_at)} (${dernierSignal.type_signal} ${dernierSignal.status || ""})` : ""}`}.</span></div>
+          <div className="dia-risk-item"><span>Exécuteur PC : non vérifiable en direct depuis le site ; prouvable en base : {dernierExecute ? `dernier signal ${dernierExecute.status} n°${dernierExecute.id}${dernierExecute.closed_at ? `, fermé ${heureTahiti(dernierExecute.closed_at)}` : ""}` : "aucun signal EXECUTED/CLOSED lu"} ; solde snapshot {xmBalanceAt ? `${heureTahiti(xmBalanceAt)}, ${texteAge(ageSnapshot)}` : "âge inconnu"}.</span></div>
+        </div>
+        <div className="dia-agent-msg" style={{ marginTop: 8 }}>
+          Surveillance en affichage seulement : aucun nouveau blocage, les protections existantes restent seules à décider.
+        </div>
+      </section>
 
       <section
         className="dia-panel"
