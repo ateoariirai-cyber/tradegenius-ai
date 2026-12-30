@@ -280,13 +280,13 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const enDirect = decalage === 0 && vue.prixHaut == null;
   const decalageMax = Math.max(toutes.length - nbVisible, 0);
   const pasFleche = Math.max(Math.round(nbVisible / 3), 5);
-  const W = 1400, H = 560; // format large type TradingView : remplit son cadre (correction 30 décembre 2026, le format portrait 920x720 se réduisait au centre d'un cadre vide)
+  const W = 1400, H = 700; // format large type TradingView : remplit son cadre (correction 30 décembre 2026, le format portrait 920x720 se réduisait au centre d'un cadre vide)
   const x0 = 8, x1 = 1010; // zone bougies
   const axeX = 1020; // échelle de prix à droite
   const profX = 1130, profW = 250; // volume profile latéral
-  const yPrix0 = 12, yPrix1 = 378;
-  const yVol0 = 390, yVol1 = 452;
-  const yCvd0 = 464, yCvd1 = 542;
+  const yPrix0 = 14, yPrix1 = 472;
+  const yVol0 = 486, yVol1 = 566;
+  const yCvd0 = 580, yCvd1 = 678;
 
   const haut = Math.max(...candles.map((c) => c.high));
   const bas = Math.min(...candles.map((c) => c.low));
@@ -546,12 +546,19 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
           glisserRef.current = null;
         }}
       >
-        <rect x="0" y="0" width={W} height={H} fill="#000" />
+        <defs>
+          <linearGradient id="dia-of-fond" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#04182e" />
+            <stop offset="55%" stopColor="#020d1f" />
+            <stop offset="100%" stopColor="#01040d" />
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width={W} height={H} fill="url(#dia-of-fond)" />
         {/* Échelle de prix à côté du graphique + grille horizontale */}
         {niveauxAxe.map((p) => (
           <g key={`axe-${p}`}>
             <line x1={x0} x2={x1} y1={yPrix(p)} y2={yPrix(p)}
-              stroke="rgba(159,195,224,0.14)" strokeWidth="1" />
+              stroke="rgba(103,232,249,0.10)" strokeWidth="1" />
             <text x={axeX} y={yPrix(p) + 4} fill="#cfe8ff" fontSize="15" fontWeight="600">
               {fmtAxe(p, estOr, pasAxe)}
             </text>
@@ -561,7 +568,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         {data.vaHigh != null && data.vaLow != null && (
           <rect x={x0} y={yPrix(data.vaHigh)} width={x1 - x0}
             height={Math.max(yPrix(data.vaLow) - yPrix(data.vaHigh), 1)}
-            fill="rgba(168,85,247,0.10)" />
+            fill="rgba(56,130,246,0.10)" />
         )}
         {data.poc != null && (
           <line x1={x0} x2={x1} y1={yPrix(data.poc)} y2={yPrix(data.poc)}
@@ -582,7 +589,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
             seulement) : bandes translucides derrière les bougies,
             étiquette sens/type à droite, 50 % du FVG en pointillés */}
         {zonesH1.map((z, i) => {
-          const couleur = z.sens === "BUY" ? "#22ff88" : "#c084fc";
+          const couleur = z.sens === "BUY" ? "#2dd4bf" : "#f7b731";
           const yHautZone = Math.max(yPrix(Number(z.haut)), yPrix0);
           const yBasZone = Math.min(yPrix(Number(z.bas)), yPrix1);
           const milieuZone = (Number(z.bas) + Number(z.haut)) / 2;
@@ -622,7 +629,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         {candles.map((c, i) => {
           const cx = x0 + i * pasX + pasX / 2;
           const hausse = c.close >= c.open;
-          const couleur = hausse ? "#22ff88" : "#a855f7";
+          const couleur = hausse ? "#22d3ee" : "#fb7185";
           const yHaut = yPrix(Math.max(c.open, c.close));
           const yBas = yPrix(Math.min(c.open, c.close));
           return (
@@ -652,8 +659,8 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         {prixActuel != null && yActuel != null && (
           <g>
             <line x1={x0} x2={x1} y1={yPrix(prixActuel)} y2={yPrix(prixActuel)}
-              stroke="#22ff88" strokeWidth="1" strokeDasharray="3 4" opacity="0.7" />
-            <rect x={axeX - 3} y={yActuel - 10} width={profX - axeX - 2} height="20" rx="4" fill="#0a5c36" />
+              stroke="#22d3ee" strokeWidth="1" strokeDasharray="3 4" opacity="0.7" />
+            <rect x={axeX - 3} y={yActuel - 10} width={profX - axeX - 2} height="20" rx="4" fill="#0e7490" />
             <text x={axeX + 1} y={yActuel + 4} fill="#ffffff" fontSize="15" fontWeight="800">
               {fmtAxe(prixActuel, estOr, pasAxe)}
             </text>
