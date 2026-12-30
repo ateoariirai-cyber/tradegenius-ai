@@ -87,6 +87,34 @@ function heureTahiti(iso) {
   return d.toLocaleTimeString("fr-FR", { timeZone: "Pacific/Tahiti", hour: "2-digit", minute: "2-digit" });
 }
 
+// Consensus annonce 9/9 (30 décembre 2026, validé par Ariirai) :
+// pendant une annonce USD High, trade seulement si les 9 agents de
+// l'équipe concernée s'accordent vraiment tous sur la même
+// direction, depuis leurs lectures réelles du cycle, preuve nommée
+// pour chacun. Sens deviné, recopié ou sans preuve = pas d'accord.
+// Les agents de contrôle (risque, calendrier, trailing, validation)
+// ne devinent pas la direction : ils donnent leur accord seulement
+// si leur contrôle réel passe, et c'est dit comme tel. Un seul
+// contraire ou neutre = blocage annonce maintenu, agent nommé.
+function consensusAnnonce(votes, sensSignal, scorePct) {
+  const mot = sensSignal === "BUY" ? "hausse" : "baisse";
+  const bloqueurs = votes.filter((v) => v.sens !== sensSignal)
+    .map((v) => `${v.nom} : ${v.sens === "BUY" ? "hausse" : v.sens === "SELL" ? "baisse" : "neutre/sans sens clair"} (${v.preuve})`);
+  const scoreOk = scorePct != null && scorePct >= 85;
+  if (!scoreOk) bloqueurs.push(`score renforcé ${scorePct == null ? "inconnu" : `${Math.round(scorePct)} %`} sous 85 % exigé pendant une annonce`);
+  const detail = votes.map((v) => `${v.nom} ${v.sens === "BUY" ? "hausse" : v.sens === "SELL" ? "baisse" : "neutre"} [${v.preuve}]`).join(" ; ");
+  return bloqueurs.length
+    ? { ok: false, texte: `annonce : pas de consensus 9/9 ${mot} — bloque : ${bloqueurs.join(" ; ")}. Votes réels du cycle : ${detail}.` }
+    : { ok: true, texte: `annonce : consensus 9/9 ${mot} (score renforcé ${Math.round(scorePct)} % ≥ 85 %) — votes réels du cycle : ${detail}.` };
+}
+function sensBougiesRecentes(candles) {
+  const fermees = (candles || []).slice(-4);
+  if (fermees.length < 2) return { sens: null, preuve: "bougies récentes insuffisantes" };
+  const debut = Number(fermees[0].close), fin = Number(fermees[fermees.length - 1].close);
+  if (!(debut > 0) || !(fin > 0) || fin === debut) return { sens: null, preuve: `clôtures récentes ${debut} → ${fin}, pas de sens net` };
+  return { sens: fin > debut ? "BUY" : "SELL", preuve: `clôtures des ${fermees.length} dernières bougies du cycle ${debut} → ${fin}` };
+}
+
 // Trailing Stop / Trailing BTC branchés pour de vrai en RAPPORT
 // SEULEMENT (29 décembre 2026, demande d'Ariirai) : le site lit le
 // dernier signal EXECUTED encore ouvert dans la mémoire et calcule
@@ -849,8 +877,8 @@ export function RobotsProvider({ children }) {
       // 2026 : la daily décide le sens principal et l'AMD y reste
       // strictement ; l'ICT garde ses petits trades, contre la
       // daily seulement en cas exceptionnel (voir
-      // appliquerTendanceDaily). Jamais pendant une annonce USD
-      // High : le veto calendrier plus bas reste prioritaire.
+      // appliquerTendanceDaily). Pendant une annonce USD High :
+      // consensus 9/9 exigé plus bas (règle du 30 décembre 2026).
       const rappelDaily = tendanceDaily.sensAutorise
         ? `Tendance daily ${motTendanceDaily} : sens principal ${tendanceDaily.sensAutorise} (AMD dans ce sens seulement) ; petit trade ICT contre la daily seulement si exceptionnel (sweep + displacement + FVG H1/M15 aux 50 % avec rejet + score ≥ 85/100 + objectif proche ratio 1,5–2,5), sinon contraire non tradé.`
         : "Tendance daily neutre : aucun sens imposé.";
@@ -881,8 +909,8 @@ export function RobotsProvider({ children }) {
         // block seul), objectif proche ratio 1,5–2,5 (objectif
         // 1,5R ou 50 % daily déjà calculés, order block H1 en face
         // appliqué ensuite si plus proche dans ces bornes).
-        // Le veto annonce USD High plus bas bloque dans tous les
-        // cas. Sinon NO_TRADE, condition manquante nommée.
+        // Pendant une annonce, le consensus 9/9 plus bas décide.
+        // Sinon NO_TRADE, condition manquante nommée.
         if (info.ictPetitTrade) {
           const manquantes = [];
           if (!info.fvgValidation?.ok) manquantes.push("FVG H1/M15 aux 50 % avec rejet manquant (order block M15 seul insuffisant contre la daily)");
@@ -1045,16 +1073,14 @@ export function RobotsProvider({ children }) {
       // Ne lève jamais et cache 30 s : ne casse pas le cycle Or.
       const proxyOr = await chargerProxyOr();
 
-      // Fenêtre d'annonce USD à fort impact : aucun trade, même si
-      // la stratégie AMD/ICT donne un signal.
-      if (news.blocked && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
-        goldInfo = {
-          signal: "NO_TRADE",
-          reason: `Signal ${goldInfo.signal} bloqué par le calendrier économique : ${news.reason}`,
-          entry: null, sl: null, tp: null,
-        };
-      } else if (news.blocked) {
-        goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${news.reason}` };
+      // Fenêtre d'annonce USD à fort impact (règle du 30 décembre
+      // 2026) : le candidat AMD/ICT/fusion continue son parcours
+      // (Sniper, Risk, auto-correction), puis le consensus 9/9 des
+      // agents Or est compté plus bas depuis leurs lectures réelles.
+      // Sans consensus 9/9 même direction + score renforcé ≥ 85 %,
+      // NO_TRADE comme avant. Hors annonce : rien ne change.
+      if (news.blocked && goldInfo.signal === "NO_TRADE") {
+        goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${news.reason} annonce : pas de consensus, aucun candidat validé à faire voter les 9 agents.` };
       }
 
       // Sniper Entry : validation finale avant envoi du signal.
@@ -1096,6 +1122,34 @@ export function RobotsProvider({ children }) {
             goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${texteCorrectionOr} : seuil relevé ${seuilBaseOr + penaliteOr.points} % franchi par le score ${Math.round(scorePctOr)} %.` };
           }
         }
+      }
+      // Consensus annonce Or 9/9 : votes depuis les lectures
+      // réelles de ce cycle, preuve nommée par agent.
+      const volumeSniperOr = analyzeVolumeSniper(candlesM15);
+      const mtfOr = analyzeMultiTimeframe(candlesM15, candlesM5, candlesM1);
+      let texteAnnonceOr = "";
+      if (news.blocked && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
+        const sensSignalOr = goldInfo.signal;
+        const dataOr = sensBougiesRecentes(candlesM5);
+        const posOr = positionOuverteGraphique(signauxRef.current.XAUUSD);
+        const votesOr = [
+          { nom: "Risk Guardian", sens: risque.approved ? sensSignalOr : null, preuve: `contrôle risque réel : ${risque.reason}` },
+          { nom: "Data Engine", sens: dataOr.sens, preuve: `données XM ${priceData.status}, ${dataOr.preuve}` },
+          { nom: "News Intelligence", sens: news.calendarConnected ? sensSignalOr : null, preuve: `contrôle calendrier réel (ne devine pas la direction) : ${news.reason}` },
+          { nom: "Liquidity Hunter", sens: sweepHunter.signal || null, preuve: sweepHunter.signal ? `sweep réel niveau ${sweepHunter.level.toFixed(2)}, il y a ${sweepHunter.age} bougie(s), retour ${sweepHunter.reclaimConfirmed ? "confirmé" : "non confirmé"}` : sweepHunter.reason },
+          { nom: "Volume Sniper", sens: volumeSniperOr.sniperSignal || sensDepuisBiais(flux.sens), preuve: volumeSniperOr.sniperSignal ? `absorption M15 réelle : ${volumeSniperOr.sniperReason}` : `pas d'absorption sniper, flux volume estimé — XM ${flux.sens || "illisible"} (biais ${flux.biais ?? "--"}/100)` },
+          { nom: "Market Intel", sens: mtfOr.coherent ? mtfOr.direction : sensDepuisBiais(indicators.trend), preuve: mtfOr.coherent ? `cohérence M15/M5/M1 réelle : ${mtfOr.reason}` : `pas de cohérence M15/M5/M1, tendance EMA H1 ${indicators.trend}` },
+          { nom: "Order Flow / Stratégie", sens: sensDepuisBiais(flux.sens), preuve: `flux estimé — XM réel du cycle : ${flux.raison}` },
+          { nom: "Trailing Stop", sens: !posOr ? sensSignalOr : posOr.sens, preuve: !posOr ? "contrôle mémoire réel : aucune position EXECUTED ouverte contraire" : `position ouverte ${posOr.sens} dans la mémoire des signaux` },
+          { nom: "Sniper Entry", sens: sniperOr.ok ? sensSignalOr : null, preuve: `validation réelle entrée/SL/TP/ratio : ${sniperOr.report}` },
+        ];
+        const consensusOr = consensusAnnonce(votesOr, sensSignalOr, scorePctOr);
+        texteAnnonceOr = consensusOr.texte;
+        goldInfo = consensusOr.ok
+          ? { ...goldInfo, reason: `${goldInfo.reason} | ${news.reason} ${consensusOr.texte} Trade annonce autorisé par le consensus, protections inchangées.` }
+          : { ...goldInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: `Signal ${sensSignalOr} bloqué pendant l'annonce : ${news.reason} ${consensusOr.texte} Setup vu mais non tradé : ${goldInfo.reason}` };
+      } else if (news.blocked) {
+        texteAnnonceOr = "annonce : pas de consensus, aucun candidat validé à faire voter les 9 agents.";
       }
       const veto = !risque.approved || goldInfo.signal === "NO_TRADE";
 
@@ -1142,8 +1196,6 @@ export function RobotsProvider({ children }) {
       // Market Intel rapporte la cohérence M15/M5/M1, les EMA H1
       // et la confirmation de structure M15 appliquée plus haut
       // (+5 dans le sens du signal, contraire signalé sans blocage).
-      const volumeSniperOr = analyzeVolumeSniper(candlesM15);
-      const mtfOr = analyzeMultiTimeframe(candlesM15, candlesM5, candlesM1);
       const tendanceEmaOr = indicators.trend === "BULLISH" ? "haussière" : indicators.trend === "BEARISH" ? "baissière" : "range";
       const derniereM5Or = candlesM5[candlesM5.length - 1];
       // Étiquettes daily des rapports (affichage seulement, voir
@@ -1171,7 +1223,7 @@ export function RobotsProvider({ children }) {
         : ` | Correspondance daily : ${rappelDaily}`;
       const candidatContraireDaily = (sens) => Boolean(tendanceDaily.sensAutorise
         && (sens === "BUY" || sens === "SELL") && sens !== tendanceDaily.sensAutorise);
-      await ecrireRapportsAgents("XAUUSD", {
+      const rapportsOr = {
         risk: { status: risque.approved ? "ok" : "veto", report: `${texteCorrectionOr ? `${risque.reason} | ${texteCorrectionOr}` : risque.reason} | ${rappelDaily}` },
         data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}${heureTahiti(derniereM5Or?.time) ? `, dernière M5 ${heureTahiti(derniereM5Or.time)} Polynésie` : ""}, prix ${priceData.price} | ${rappelDaily}` },
         news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: `${news.reason} | ${rappelDaily}` },
@@ -1189,7 +1241,12 @@ export function RobotsProvider({ children }) {
         market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte}.${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + texteCorrespondanceMarket },
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2, tendanceDaily.sensAutorise),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${sniperOr.report} ${(goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? etiquetteDaily(goldInfo.signal, "Signal validé", Boolean(goldInfo.fusionDailyIct)) : rappelDaily}` },
-      });
+      };
+      if (texteAnnonceOr) {
+        for (const cle of Object.keys(rapportsOr)) rapportsOr[cle] = { ...rapportsOr[cle], report: `${rapportsOr[cle].report} | ${texteAnnonceOr}` };
+        if (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") rapportsOr.news = { ...rapportsOr.news, status: "ok" };
+      }
+      await ecrireRapportsAgents("XAUUSD", rapportsOr);
 
       if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
         await envoyerSignalValide({
@@ -1287,15 +1344,13 @@ export function RobotsProvider({ children }) {
       // Même calendrier économique que l'Or : fenêtre NO_TRADE
       // 30 min avant/après les annonces USD à fort impact.
       const newsBtc = await checkNews();
-      if (newsBtc.blocked && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
-        btcInfo = {
-          ...btcInfo,
-          signal: "NO_TRADE",
-          entry: null, sl: null, tp: null,
-          reason: `Signal ${btcInfo.signal} bloqué par le calendrier économique : ${newsBtc.reason}`,
-        };
-      } else if (newsBtc.blocked) {
-        btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${newsBtc.reason}` };
+      // Règle annonce du 30 décembre 2026 : le candidat BTC
+      // (principale prioritaire ou petit trade) continue son
+      // parcours, puis consensus 9/9 des agents BTC compté plus
+      // bas depuis leurs lectures réelles. Sans consensus 9/9
+      // même direction + score renforcé ≥ 85/100, NO_TRADE.
+      if (newsBtc.blocked && btcInfo.signal === "NO_TRADE") {
+        btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${newsBtc.reason} annonce : pas de consensus, aucun candidat validé à faire voter les 9 agents.` };
       }
       const risque = await vetoRisque(btcInfo.score ?? null);
       // Auto-correction encadrée (2026-12-29) : même règle que l'Or,
@@ -1322,7 +1377,7 @@ export function RobotsProvider({ children }) {
           }
         }
       }
-      const veto = !risque.approved || newsBtc.blocked || btcInfo.signal === "NO_TRADE";
+      let veto = !risque.approved || btcInfo.signal === "NO_TRADE";
       const phase = btcInfo.phase || "--";
       // Volume Cassure et Retest M15 branchés pour de vrai en
       // rapport seulement (29 décembre 2026) : vrais chiffres des
@@ -1361,17 +1416,48 @@ export function RobotsProvider({ children }) {
       const deltaM15Btc = petitBtc.petit && petitBtc.petit.delta4 != null
         ? ` Order flow Binance réel (taker-buy, pas estimé) : delta M15 1 h ${petitBtc.petit.delta4.toFixed(1)}, CVD 3 h ${petitBtc.petit.delta12.toFixed(1)}, dans le sens du candidat ${petitBtc.petit.sens} : ${petitBtc.petit.fluxDansSens ? "oui" : "non"}.`
         : " Order flow Binance réel : delta taker-buy M15 absent ce cycle, dit honnêtement.";
-      ecrireRapportsBtc({
+      let texteAnnonceBtc = "";
+      if (newsBtc.blocked && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
+        const sensSignalBtc = btcInfo.signal;
+        const dataBtc = sensBougiesRecentes(candlesM5);
+        const posBtc = positionOuverteGraphique(signauxRef.current.BTCUSD);
+        const deltaBtc = petitBtc.petit?.delta4;
+        const votesBtc = [
+          { nom: "Risk BTC", sens: risque.approved ? sensSignalBtc : null, preuve: `contrôle risque réel : ${risque.reason}` },
+          { nom: "Data Binance", sens: dataBtc.sens, preuve: `données Binance ${priceData.status}, ${dataBtc.preuve}` },
+          { nom: "News BTC", sens: newsBtc.calendarConnected ? sensSignalBtc : null, preuve: `contrôle calendrier réel (ne devine pas la direction) : ${newsBtc.reason}` },
+          { nom: "Régime H4", sens: sensBtc, preuve: `régime H4 réel EMA50/EMA200 : ${btcInfo.regime || "illisible"}` },
+          { nom: "Niveau / Consolidation", sens: petitBtc.petit?.sweep ? petitBtc.petit.sens : cassureVueBtc ? sensBtc : null, preuve: petitBtc.petit?.sweep ? `sweep M15 réel niveau ${petitBtc.petit.sweep.niveau.toFixed(0)}, retour confirmé` : btcInfo.niveau ? `niveau H1 ${Number(btcInfo.niveau).toFixed(0)}, cassure ${cassureVueBtc ? "vue en clôture H1" : "pas encore vue"}` : "aucun niveau H1 net ni sweep propre ce cycle" },
+          { nom: "Volume Cassure", sens: deltaBtc == null || deltaBtc === 0 ? null : deltaBtc > 0 ? "BUY" : "SELL", preuve: deltaBtc == null ? "delta taker-buy Binance absent ce cycle" : `order flow Binance réel : delta M15 1 h ${deltaBtc.toFixed(1)}, CVD 3 h ${petitBtc.petit.delta12.toFixed(1)}, volume H1 ${ratioVolBtc == null ? "ratio illisible" : `${ratioVolBtc.toFixed(2)}x`}` },
+          { nom: "Retest M15", sens: petitBtc.signal === "BUY" || petitBtc.signal === "SELL" ? petitBtc.signal : toucheRetestBtc && rejetM15Btc ? sensBtc : null, preuve: petitBtc.signal === "BUY" || petitBtc.signal === "SELL" ? `petit trade M15 réel validé : ${petitBtc.textePetit}` : btcInfo.niveau ? `retest réel : touche du niveau ${toucheRetestBtc ? "oui" : "non"}, rejet dernière M15 ${rejetM15Btc ? "oui" : "non"}` : "aucun niveau à retester ce cycle" },
+          { nom: "Validation Finale BTC", sens: validationBtc.ok ? sensSignalBtc : null, preuve: `validation réelle entrée/SL/TP/ratio : ${validationBtc.report}` },
+          { nom: "Trailing BTC", sens: !posBtc ? sensSignalBtc : posBtc.sens, preuve: !posBtc ? "contrôle mémoire réel : aucune position EXECUTED ouverte contraire" : `position ouverte ${posBtc.sens} dans la mémoire des signaux` },
+        ];
+        const consensusBtc = consensusAnnonce(votesBtc, sensSignalBtc, btcInfo.score ?? null);
+        texteAnnonceBtc = consensusBtc.texte;
+        btcInfo = consensusBtc.ok
+          ? { ...btcInfo, reason: `${btcInfo.reason} | ${newsBtc.reason} ${consensusBtc.texte} Trade annonce autorisé par le consensus, protections inchangées.` }
+          : { ...btcInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: `Signal ${sensSignalBtc} bloqué pendant l'annonce : ${newsBtc.reason} ${consensusBtc.texte} Setup vu mais non tradé : ${btcInfo.reason}` };
+        veto = !risque.approved || btcInfo.signal === "NO_TRADE";
+      } else if (newsBtc.blocked) {
+        texteAnnonceBtc = "annonce : pas de consensus, aucun candidat validé à faire voter les 9 agents.";
+      }
+      const rapportsBtc = {
         risk: { status: risque.approved ? "ok" : "veto", report: `${texteCorrectionBtc ? `${risque.reason} | ${texteCorrectionBtc}` : risque.reason} Risque plafonné à 3 USD par trade, une position par symbole, arrêt après 2 pertes : principale et petit trade BTC sous les mêmes protections, manuel jamais bloqué.` },
         data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}${heureTahiti(candlesM5[candlesM5.length - 1]?.time) ? `, dernière M5 ${heureTahiti(candlesM5[candlesM5.length - 1].time)} Polynésie` : ""}, prix ${priceData.price.toFixed(0)}.${deltaM15Btc}` },
-        news: { status: newsBtc.blocked ? "veto" : newsBtc.calendarConnected ? "ok" : "idle", report: `${newsBtc.reason} Aucun trade BTC, principale ou petit trade, pendant une annonce USD à fort impact.` },
+        news: { status: newsBtc.blocked ? "veto" : newsBtc.calendarConnected ? "ok" : "idle", report: `${newsBtc.reason} Pendant une annonce USD à fort impact : trade BTC seulement si consensus 9/9 même direction + score renforcé ≥ 85/100, sinon NO_TRADE.` },
         regime: { status: btcInfo.regime && btcInfo.regime !== "NEUTRE" ? "ok" : "idle", report: `Régime H4 ${btcInfo.regime ? btcInfo.regime.toLowerCase() : "--"} : sens principal ${btcInfo.regime === "HAUSSIER" ? "BUY" : btcInfo.regime === "BAISSIER" ? "SELL" : "aucun (neutre, pas de trade)"}. Stratégie principale tendance/cassure/retest prioritaire ; petit trade contre-tendance seulement exceptionnel et très prudent (score >= 85/100, toutes conditions).${rappelPetitBtc}` },
         niveau: { status: btcInfo.niveau || petitBtc.petit?.sweep || petitBtc.petit?.fvg ? "ok" : "idle", report: `${btcInfo.niveau ? `Niveau H1 ${Number(btcInfo.niveau).toFixed(0)} touché ${btcInfo.touches || "--"} fois.` : "En attente d'une consolidation contre un niveau net."}${petitBtc.petit?.sweep ? ` Sweep M15 petit trade : niveau ${petitBtc.petit.sweep.niveau.toFixed(0)}, extrême ${petitBtc.petit.sweep.extreme.toFixed(0)}, retour confirmé.` : " Aucun sweep M15 propre pour un petit trade ce cycle."}${petitBtc.petit?.fvg ? ` FVG M15 ${petitBtc.petit.fvg.bas.toFixed(0)}-${petitBtc.petit.fvg.haut.toFixed(0)}, 50 % à ${petitBtc.petit.fvg.milieu.toFixed(0)}, rejet confirmé.` : " Aucun FVG M15 aux 50 % rejeté ce cycle."}` },
         volume: { status: (ratioVolBtc != null && ratioVolBtc > 1.5 && cassureVueBtc) || petitBtc.petit?.fluxDansSens ? "ok" : "idle", report: `${texteVolumeBtc}${deltaM15Btc}` },
         retest: { status: (toucheRetestBtc && rejetM15Btc) || petitBtc.signal === "BUY" || petitBtc.signal === "SELL" ? "ok" : "idle", report: `${texteRetestBtc}${rappelPetitBtc}` },
         validation: { status: validationBtc.ok && btcInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${validationBtc.report}${btcInfo.signal === "BUY" || btcInfo.signal === "SELL" ? ` Signal ${strategieBtcNom} ${btcInfo.signal} score ${btcInfo.score}/100 (seuil de base ${seuilBaseBtc}/100) envoyé à la chaîne démo existante si aucun veto.` : ` Aucun signal BTC à envoyer ce cycle.${rappelPetitBtc}`}` },
         trailing: rapportTrailing(signauxRef.current.BTCUSD, priceData.price, 0),
-      });
+      };
+      if (texteAnnonceBtc) {
+        for (const cle of Object.keys(rapportsBtc)) rapportsBtc[cle] = { ...rapportsBtc[cle], report: `${rapportsBtc[cle].report} | ${texteAnnonceBtc}` };
+        if (btcInfo.signal === "BUY" || btcInfo.signal === "SELL") rapportsBtc.news = { ...rapportsBtc.news, status: "ok" };
+      }
+      ecrireRapportsBtc(rapportsBtc);
 
       // Position ouverte BTC transmise au graphique (affichage
       // seulement, même mémoire que le rapport Trailing BTC).
