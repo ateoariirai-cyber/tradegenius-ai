@@ -352,7 +352,7 @@ function reperageZonesH1(candles1h, prix, atrH1, sensAutorise = null) {
 // frais. AFFICHAGE/JOURNAL seulement : aucun nouveau déclencheur
 // seul, la validation reste celle des stratégies existantes
 // (Or H1/M15 aux 50 % avec rejet, BTC petit trade M15 idem).
-function suiviRetracementFvg({ listes, execCandles, price, sensPrefere = null, decimales = 2, etiquette }) {
+function suiviRetracementFvg({ listes, execCandles, price, sensPrefere = null, decimales = 2, etiquette, h1Seul = false }) {
   const fmt = (x) => Number(x).toFixed(decimales);
   const valides = (candles) => (candles || []).filter((c) => c && c.closed !== false
     && [c.open, c.high, c.low, c.close].every((x) => Number.isFinite(Number(x)) && Number(x) > 0));
@@ -390,12 +390,31 @@ function suiviRetracementFvg({ listes, execCandles, price, sensPrefere = null, d
   if (!zones.length || !(price > 0)) {
     return { texte: `Suivi FVG ${etiquette} : aucun FVG frais repéré ce cycle, rien d'inventé (validation seulement dans la stratégie existante, jamais déclencheur seul).`, zone: null, etat: "aucun" };
   }
+  // Validation H1 seule Or (30 décembre 2026, décision
+  // d'Ariirai, Or uniquement) : seul un FVG H1 frais valide
+  // l'ouverture préparée ; le M15 prépare les points d'entrée
+  // et la structure, il ne valide plus seul. FVG M15 frais
+  // sans FVG H1 frais = dit en clair, pas de validation.
+  let zonesUtiles = zones;
+  if (h1Seul) {
+    const tri = (liste) => [...liste].sort((x, y) => Number(sensPrefere && x.sens !== sensPrefere) - Number(sensPrefere && y.sens !== sensPrefere) || x.age * x.minutes - y.age * y.minutes);
+    const h1Frais = tri(zones.filter((x) => x.timeframe === "H1" && !x.mitigee));
+    const m15Frais = tri(zones.filter((x) => x.timeframe === "M15" && !x.mitigee));
+    if (!h1Frais.length && m15Frais.length) {
+      const m = m15Frais[0];
+      return { zone: null, etat: "m15-seulement", texte: `Suivi FVG ${etiquette} : validation H1 seule Or, FVG M15 ${m.sens} ${fmt(m.bas)}–${fmt(m.haut)} (50 % à ${fmt(m.milieu)}) frais mais M15 seulement, en attente validation H1 : le M15 prépare, il ne valide plus seul l'ouverture préparée, pas d'ouverture préparée validée.` };
+    }
+    zonesUtiles = zones.filter((x) => x.timeframe === "H1");
+    if (!zonesUtiles.length) {
+      return { zone: null, etat: "aucun", texte: `Suivi FVG ${etiquette} : validation H1 seule Or, aucun FVG H1 repéré ce cycle, en attente validation H1, rien d'inventé.` };
+    }
+  }
   // Frais d'abord, sens préféré d'abord, plus récent d'abord.
-  const triees = [...zones].sort((x, y) => Number(x.mitigee) - Number(y.mitigee)
+  const triees = [...zonesUtiles].sort((x, y) => Number(x.mitigee) - Number(y.mitigee)
     || Number(sensPrefere && x.sens !== sensPrefere) - Number(sensPrefere && y.sens !== sensPrefere)
     || x.age * x.minutes - y.age * y.minutes);
   const z = triees[0];
-  const anciensMitigues = zones.filter((x) => x.mitigee && x !== z).length;
+  const anciensMitigues = zonesUtiles.filter((x) => x.mitigee && x !== z).length;
   const ageTexte = z.age === 0 ? "à l'instant" : `il y a ${z.age} bougie(s) ${z.timeframe} (environ ${z.age * z.minutes} min)`;
   const base = `FVG ${z.timeframe} ${z.sens} ${fmt(z.bas)}–${fmt(z.haut)}, 50 % à ${fmt(z.milieu)}, formé ${ageTexte}${z.heure ? ` (${z.heure} Polynésie)` : ""}, prix ${fmt(price)}`;
   const retrait = anciensMitigues ? ` ; ${anciensMitigues} ancien(s) FVG mitigé(s)/cassé(s) en retrait, non fiable(s), jamais utilisé(s) comme frais` : "";
@@ -432,7 +451,7 @@ function suiviRetracementFvg({ listes, execCandles, price, sensPrefere = null, d
 // si la confirmation M5 réelle est là ET que toutes les
 // validations existantes passent. Préparation = affichage,
 // jamais un déclencheur seul.
-function suiviOrderBlockFormation({ listes, execCandles, price, sensPrefere = null, decimales = 2, etiquette }) {
+function suiviOrderBlockFormation({ listes, execCandles, price, sensPrefere = null, decimales = 2, etiquette, h1Seul = false }) {
   const fmt = (x) => Number(x).toFixed(decimales);
   const valides = (candles) => (candles || []).filter((c) => c && c.closed !== false
     && [c.open, c.high, c.low, c.close].every((x) => Number.isFinite(Number(x)) && Number(x) > 0));
@@ -474,11 +493,27 @@ function suiviOrderBlockFormation({ listes, execCandles, price, sensPrefere = nu
   if (!zones.length || !(price > 0)) {
     return { texte: `Suivi order block ${etiquette} : aucun order block frais repéré ce cycle, rien d'inventé.`, zone: null, etat: "aucun" };
   }
-  const triees = [...zones].sort((x, y) => Number(x.mitigee) - Number(y.mitigee)
+  // Validation H1 seule Or (voir suivi FVG ci-dessus) : seul
+  // un order block H1 frais valide l'ouverture préparée.
+  let zonesUtiles = zones;
+  if (h1Seul) {
+    const tri = (liste) => [...liste].sort((x, y) => Number(sensPrefere && x.sens !== sensPrefere) - Number(sensPrefere && y.sens !== sensPrefere) || x.age * x.minutes - y.age * y.minutes);
+    const h1Frais = tri(zones.filter((x) => x.timeframe === "H1" && !x.mitigee));
+    const m15Frais = tri(zones.filter((x) => x.timeframe === "M15" && !x.mitigee));
+    if (!h1Frais.length && m15Frais.length) {
+      const m = m15Frais[0];
+      return { zone: null, etat: "m15-seulement", texte: `Suivi order block ${etiquette} : validation H1 seule Or, order block M15 ${m.sens} ${fmt(m.bas)}–${fmt(m.haut)} (50 % à ${fmt(m.milieu)}) frais mais M15 seulement, en attente validation H1 : le M15 prépare, il ne valide plus seul l'ouverture préparée, pas d'ouverture préparée validée.` };
+    }
+    zonesUtiles = zones.filter((x) => x.timeframe === "H1");
+    if (!zonesUtiles.length) {
+      return { zone: null, etat: "aucun", texte: `Suivi order block ${etiquette} : validation H1 seule Or, aucun order block H1 repéré ce cycle, en attente validation H1, rien d'inventé.` };
+    }
+  }
+  const triees = [...zonesUtiles].sort((x, y) => Number(x.mitigee) - Number(y.mitigee)
     || Number(sensPrefere && x.sens !== sensPrefere) - Number(sensPrefere && y.sens !== sensPrefere)
     || x.age * x.minutes - y.age * y.minutes);
   const z = triees[0];
-  const anciens = zones.filter((x) => x.mitigee && x !== z).length;
+  const anciens = zonesUtiles.filter((x) => x.mitigee && x !== z).length;
   const retrait = anciens ? ` ; ${anciens} ancien(s) order block(s) mitigé(s)/cassé(s) en retrait, non fiable(s)` : "";
   const ageTexte = z.age === 0 ? "à l'instant" : `il y a ${z.age} bougie(s) ${z.timeframe} (environ ${z.age * z.minutes} min)`;
   const base = `order block ${z.timeframe} ${z.sens} ${fmt(z.bas)}–${fmt(z.haut)}, 50 % à ${fmt(z.milieu)}, formé ${ageTexte}${z.heure ? ` (${z.heure} Polynésie)` : ""}, prix ${fmt(price)}`;
@@ -570,15 +605,59 @@ function confirmationM5(candlesM5, sens, decimales = 2, preparation = null) {
   return { ok: true, etat: "confirmee", texte: `Confirmation M5 (point d'entrée seulement, sens décidé par la stratégie) : ${mecheTexte}, puis deuxième bougie M5 fermée${heureDe(deuxieme)} en continuation ${sens}, clôture ${fmt(deuxieme.close)} revenue du bon côté des 50 %` };
 }
 
+// Liquidité H1 Or (30 décembre 2026, décision d'Ariirai, Or
+// uniquement) : prise de liquidité H1 réelle = mèche H1 qui
+// balaye le PDH/PDL ou l'extrême des 20 bougies H1 précédentes
+// puis clôture revenue dedans. Balayage du haut + retour =
+// liquidité vendeuse prise, sens SELL ; balayage du bas +
+// retour = sens BUY. Récent seulement (24 dernières H1
+// fermées), niveau, pénétration, âge et heure de Polynésie
+// nommés, jamais inventé. Elle doit être alignée avec le sens
+// de l'ouverture préparée Or, sinon raison nommée.
+function liquiditeH1Or(candles1h, veille) {
+  const bougies = (candles1h || []).filter((c) => c && c.closed !== false
+    && [c.open, c.high, c.low, c.close].every((x) => Number.isFinite(Number(x)) && Number(x) > 0));
+  const candidats = [];
+  for (let i = Math.max(20, bougies.length - 24); i < bougies.length; i++) {
+    const c = bougies[i];
+    const precedentes = bougies.slice(i - 20, i);
+    const niveaux = [
+      ...(veille?.ok ? [{ nom: "PDH", niveau: veille.pdh, haut: true }, { nom: "PDL", niveau: veille.pdl, haut: false }] : []),
+      { nom: "extrême haut H1 (20 bougies)", niveau: Math.max(...precedentes.map((x) => Number(x.high))), haut: true },
+      { nom: "extrême bas H1 (20 bougies)", niveau: Math.min(...precedentes.map((x) => Number(x.low))), haut: false },
+    ];
+    for (const n of niveaux) {
+      if (!(n.niveau > 0)) continue;
+      const sweep = n.haut
+        ? Number(c.high) > n.niveau && Number(c.close) < n.niveau
+        : Number(c.low) < n.niveau && Number(c.close) > n.niveau;
+      if (!sweep) continue;
+      candidats.push({
+        sens: n.haut ? "SELL" : "BUY", nom: n.nom, niveau: n.niveau,
+        penetration: n.haut ? Number(c.high) - n.niveau : n.niveau - Number(c.low),
+        age: bougies.length - 1 - i, heure: heureTahiti(c?.time),
+      });
+    }
+  }
+  if (!candidats.length) {
+    return { ok: false, sens: null, texte: "Liquidité H1 Or : aucune prise de liquidité H1 réelle récente (pas de sweep PDH/PDL ni d'extrême H1 avec retour sur les 24 dernières H1 fermées), en attente liquidité H1, rien d'inventé" };
+  }
+  candidats.sort((x, y) => x.age - y.age || y.penetration - x.penetration);
+  const l = candidats[0];
+  return { ok: true, sens: l.sens, texte: `Liquidité H1 Or : prise de liquidité H1 réelle sens ${l.sens}, ${l.nom} ${l.niveau.toFixed(2)} balayé (pénétration ${l.penetration.toFixed(2)}) avec retour dedans en clôture H1, il y a ${l.age} bougie(s) H1${l.heure ? ` (${l.heure} Polynésie)` : ""}` };
+}
+
 // Préparation d'ouverture : FVG frais suivi + order block en
 // formation/confirmé du même sens, alignés avec la stratégie.
 // Affichage seulement, sans ouvrir ; l'ouverture exige la
 // confirmation M5 et toutes les validations existantes.
-function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquette, risqueParPoint }) {
+function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquette, risqueParPoint, liquidite = null }) {
   const fmt = (x) => Number(x).toFixed(decimales);
   const fvg = suiviFvg?.zone, ob = suiviOb?.zone;
   if (!fvg || !ob || suiviFvg.etat === "casse" || suiviOb.etat === "casse" || fvg.sens !== ob.sens) {
-    const raison = !fvg || suiviFvg.etat === "casse" ? "pas de FVG frais suivi"
+    const raison = suiviFvg.etat === "m15-seulement" ? "FVG M15 seulement, en attente validation H1"
+      : suiviOb.etat === "m15-seulement" ? "order block M15 seulement, en attente validation H1"
+      : !fvg || suiviFvg.etat === "casse" ? "pas de FVG frais suivi"
       : !ob || suiviOb.etat === "casse" ? "pas d'order block frais suivi"
       : `FVG ${fvg.sens} et order block ${ob.sens} pas du même sens`;
     return { prete: false, sens: null, texte: `Préparation d'ouverture ${etiquette} : pas d'ouverture préparée (${raison}), les agents observent d'avance.` };
@@ -592,10 +671,16 @@ function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquet
   if (!(risqueDistance > 0) || risqueUsd > 3) {
     return { prete: false, sens, texte: `Préparation d'ouverture ${etiquette} : FVG et order block ${sens} alignés mais écart entrée-stop trop large (entrée ${fmt(entree)}, stop ${fmt(stop)}, écart ${fmt(risqueDistance)}, risque estimé ${risqueUsd.toFixed(2)} USD au-delà de 3 USD, ratio 1:1,8 impossible à tenir), pas d'ouverture préparée.` };
   }
+  // Or seulement (liquidite fournie) : la liquidité H1 réelle
+  // doit être alignée avec le sens, sinon pas d'ouverture
+  // préparée validée, raison nommée. BTC : aucun changement.
+  if (liquidite && (!liquidite.ok || liquidite.sens !== sens)) {
+    return { prete: false, sens, texte: `Préparation d'ouverture ${etiquette} : validation H1 seule Or, FVG H1 et order block H1 ${sens} alignés mais liquidité H1 non confirmée dans le sens ${sens} (${liquidite.texte}), pas d'ouverture préparée validée.` };
+  }
   return {
     prete: true, sens, entree, stop, objectif, risqueUsd,
     fvgMilieu: fvg.milieu, obMilieu: ob.milieu, ecartEntreeStop: risqueDistance,
-    texte: `Ouverture préparée ${etiquette} ${sens}, recalculée à chaque cycle de 10 s pour ouvrir vite dès la confirmation, en attente confirmation M5 (mèche aux 50 % du FVG ${fmt(fvg.milieu)} ou de l'order block ${fmt(ob.milieu)}, puis deuxième bougie M5 en continuation ; le M5 est le point d'entrée seulement, il ne décide pas du sens) : FVG ${fvg.timeframe} frais + order block ${ob.timeframe} ${suiviOb.etat === "formation" ? "en formation" : "confirmé"} du même sens, entrée envisagée ${fmt(entree)} (50 % du FVG), stop envisagé ${fmt(stop)} au-delà de la zone, écart entrée-stop ${fmt(risqueDistance)} (pas trop large), objectif envisagé ${fmt(objectif)} (ratio 1:1,8), risque estimé ${risqueUsd.toFixed(2)} USD ≤ 3 USD, prix ${fmt(price)}. Sans confirmation M5 précise et validations existantes, pas d'ouverture.`,
+    texte: `Ouverture préparée ${etiquette} ${sens}, recalculée à chaque cycle de 10 s pour ouvrir vite dès la confirmation, en attente confirmation M5 (mèche aux 50 % du FVG ${fmt(fvg.milieu)} ou de l'order block ${fmt(ob.milieu)}, puis deuxième bougie M5 en continuation ; le M5 est le point d'entrée seulement, il ne décide pas du sens) : FVG ${fvg.timeframe} frais + order block ${ob.timeframe} ${suiviOb.etat === "formation" ? "en formation" : "confirmé"} du même sens, entrée envisagée ${fmt(entree)} (50 % du FVG), stop envisagé ${fmt(stop)} au-delà de la zone, écart entrée-stop ${fmt(risqueDistance)} (pas trop large), objectif envisagé ${fmt(objectif)} (ratio 1:1,8), risque estimé ${risqueUsd.toFixed(2)} USD ≤ 3 USD, prix ${fmt(price)}${liquidite ? ` ; validation H1 seule Or : FVG H1 + order block H1 + liquidité H1 alignés (${liquidite.texte}), M15 prépare seulement` : ""}. Sans confirmation M5 précise et validations existantes, pas d'ouverture.`,
   };
 }
 
@@ -1202,7 +1287,7 @@ export function RobotsProvider({ children }) {
           { timeframe: "M15", candles: candlesM15, fenetre: 96, ageMax: 96, minutes: 15 },
         ],
         execCandles: candlesM5, price: priceData.price,
-        sensPrefere: tendanceDaily.sensAutorise, decimales: 2, etiquette: "Or",
+        sensPrefere: tendanceDaily.sensAutorise, decimales: 2, etiquette: "Or", h1Seul: true,
       });
       const suiviObOr = suiviOrderBlockFormation({
         listes: [
@@ -1210,11 +1295,12 @@ export function RobotsProvider({ children }) {
           { timeframe: "M15", candles: candlesM15, fenetre: 96, ageMax: 96, minutes: 15 },
         ],
         execCandles: candlesM5, price: priceData.price,
-        sensPrefere: tendanceDaily.sensAutorise, decimales: 2, etiquette: "Or",
+        sensPrefere: tendanceDaily.sensAutorise, decimales: 2, etiquette: "Or", h1Seul: true,
       });
+      const liquiditeOr = liquiditeH1Or(candles1h, veilleOr);
       const preparationOr = preparationOuverture({
         suiviFvg: suiviFvgOr, suiviOb: suiviObOr, price: priceData.price,
-        decimales: 2, etiquette: "Or", risqueParPoint: 1,
+        decimales: 2, etiquette: "Or", risqueParPoint: 1, liquidite: liquiditeOr,
       });
       const confM5Or = confirmationM5(candlesM5, preparationOr.sens, 2, preparationOr);
       // Stratégie principale Or : AMD (accumulation, manipulation,
@@ -1274,7 +1360,7 @@ export function RobotsProvider({ children }) {
       if (!goldInfo.reason.includes("Tendance daily")) {
         goldInfo = { ...goldInfo, reason: `${tendanceDaily.texte} | ${goldInfo.reason}` };
       }
-      goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${preparationOr.texte} | ${confM5Or.texte}`, suiviFvg: suiviFvgOr, suiviOb: suiviObOr, preparationOuverture: preparationOr, confirmationM5: confM5Or };
+      goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | Validation H1 seule Or (FVG + order block + liquidité H1, M15 prépare, M5 point d'entrée) : ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${liquiditeOr.texte} | ${preparationOr.texte} | ${confM5Or.texte}`, suiviFvg: suiviFvgOr, suiviOb: suiviObOr, liquiditeH1: liquiditeOr, preparationOuverture: preparationOr, confirmationM5: confM5Or };
       goldInfo = { ...goldInfo, tendanceDaily };
       // Objectif avant le prochain order block H1 (30 décembre
       // 2026) : ajuste le TP du signal robot dans le sens daily,
@@ -1526,7 +1612,7 @@ export function RobotsProvider({ children }) {
         risk: { status: risque.approved ? "ok" : "veto", report: `${texteCorrectionOr ? `${risque.reason} | ${texteCorrectionOr}` : risque.reason} | ${rappelDaily}` },
         data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}${heureTahiti(derniereM5Or?.time) ? `, dernière M5 ${heureTahiti(derniereM5Or.time)} Polynésie` : ""}, prix ${priceData.price} | ${rappelDaily}` },
         news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: `${news.reason} | ${rappelDaily}` },
-        liquidity: { status: sweepHunter.signal && !candidatContraireDaily(sweepHunter.signal) ? "ok" : "idle", report: `${texteHunter} | ${veilleOr.texte}` },
+        liquidity: { status: liquiditeOr.ok && !candidatContraireDaily(liquiditeOr.sens) ? "ok" : "idle", report: `${liquiditeOr.texte} | ${texteHunter} | ${veilleOr.texte}` },
         volume: flux.ok
           ? { status: volumeSniperOr.sniperSignal && !candidatContraireDaily(volumeSniperOr.sniperSignal) ? "ok" : "idle", report: `Volume Profile M5 (estimé — XM) : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc} | Absorption M15 (estimé — XM) : volume dernière bougie ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` }
           : { status: "idle", report: `${flux.raison} | Absorption M15 (estimé — XM) : volume ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` },
@@ -1537,7 +1623,7 @@ export function RobotsProvider({ children }) {
         strategie: flux.ok
           ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` }
           : { status: "idle", report: `${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` },
-        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte} | ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${preparationOr.texte} | ${confM5Or.texte}${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + texteCorrespondanceMarket },
+        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte} | Validation H1 seule Or : ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${liquiditeOr.texte} | ${preparationOr.texte} | ${confM5Or.texte}${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + texteCorrespondanceMarket },
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2, tendanceDaily.sensAutorise),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${sniperOr.report} ${(goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? etiquetteDaily(goldInfo.signal, "Signal validé", Boolean(goldInfo.fusionDailyIct)) : rappelDaily}` },
       };
