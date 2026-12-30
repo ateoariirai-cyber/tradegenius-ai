@@ -803,6 +803,12 @@ export function RobotsProvider({ children }) {
   // agent_reports existe depuis le 2026-12-28. L'écran lit le direct
   // à chaque cycle, la base garde l'historique Or et BTC.
   const [rapportsAgents, setRapportsAgents] = useState({ XAUUSD: {}, BTCUSD: {} });
+  // Battement de coeur de l'exécuteur PC (30 décembre 2026) :
+  // dernier rapport agent_reports agent_id=executor_heartbeat
+  // (symbole vide/null, Or et BTC couverts par le même exécuteur).
+  // Lecture seulement, indépendante des cycles agents : la Santé
+  // doit le voir même en APERÇU, sans lancer de cycle.
+  const [battementExecuteur, setBattementExecuteur] = useState(null);
 
   // Miroirs en ref pour les minuteurs (évite de relancer les intervalles).
   const controlsRef = useRef(agentControls);
@@ -891,12 +897,40 @@ export function RobotsProvider({ children }) {
     setAgentControls(map);
   }, []);
 
+  // Dernier battement de l'exécuteur PC : aucun filtre symbole
+  // (l'exécuteur écrit symbole null, il couvre Or et BTC).
+  const chargerBattement = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("agent_reports")
+      .select("agent_id,report,cree_le")
+      .eq("agent_id", "executor_heartbeat")
+      .order("cree_le", { ascending: false })
+      .limit(1);
+    if (error || !data || data.length === 0) return;
+    const rapport = String(data[0].report || "");
+    const champ = (nom) => {
+      const m = rapport.match(new RegExp(`${nom}=([^\\s]+)`));
+      return m ? m[1] : null;
+    };
+    setBattementExecuteur({
+      cree_le: data[0].cree_le,
+      solde: champ("solde"),
+      equite: champ("equite"),
+      symboles: champ("symboles"),
+      positions: champ("positions"),
+      report: rapport,
+    });
+  }, []);
+
   useEffect(() => {
     chargerCapital();
     chargerSignaux(ROBOT_OR);
     chargerSignaux(ROBOT_BTC);
     chargerControles();
-  }, [chargerCapital, chargerSignaux, chargerControles]);
+    chargerBattement();
+    const iv = setInterval(chargerBattement, 10000);
+    return () => clearInterval(iv);
+  }, [chargerCapital, chargerSignaux, chargerControles, chargerBattement]);
 
   useEffect(() => {
     const ch = supabase
@@ -1954,6 +1988,7 @@ export function RobotsProvider({ children }) {
     xmBalanceAt,
     agentControls,
     rapportsAgents,
+    battementExecuteur,
     chargerCapital,
     toggleAgent,
     setAuto,
