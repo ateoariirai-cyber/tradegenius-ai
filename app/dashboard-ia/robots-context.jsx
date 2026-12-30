@@ -40,6 +40,8 @@ import { checkNews } from "../../lib/news-intelligence-agent";
 import { chargerProxyOr, texteProxyOr } from "../../lib/paxg-proxy";
 import { penalitePourSignal, textePenalite } from "../../lib/auto-correction";
 import { detectLiquiditySweep } from "../../lib/liquidity-hunter";
+import { analyzeVolumeSniper } from "../../lib/volume-intelligence-agent";
+import { analyzeMultiTimeframe } from "../../lib/multi-timeframe-analyzer";
 
 export const ROBOT_OR = "XAUUSD";
 export const ROBOT_BTC = "BTCUSD";
@@ -75,6 +77,45 @@ export function isGoldMarketPaused(date = new Date()) {
   // soit 11h55–13h05 à Tahiti en hiver. Elle suit aussi l'heure d'été US.
   if (["Mon", "Tue", "Wed", "Thu"].includes(day) && minutes >= 16 * 60 + 55 && minutes < 18 * 60 + 5) return true;
   return false;
+}
+
+// Heure de Polynésie d'une bougie, pour les rapports des agents.
+function heureTahiti(iso) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleTimeString("fr-FR", { timeZone: "Pacific/Tahiti", hour: "2-digit", minute: "2-digit" });
+}
+
+// Trailing Stop / Trailing BTC branchés pour de vrai en RAPPORT
+// SEULEMENT (29 décembre 2026, demande d'Ariirai) : le site lit le
+// dernier signal EXECUTED encore ouvert dans la mémoire et calcule
+// la progression en R vers le break-even (1R) et le trailing (1,3R).
+// Le site ne déplace aucun stop : position_manager.py sur le PC/MT5
+// reste le seul gestionnaire, et son lancement n'est pas confirmé.
+function rapportTrailing(signaux, prix, decimales) {
+  const ouvert = (signaux || []).find((s) => s.status === "EXECUTED" && !s.closed_at);
+  if (!ouvert) {
+    return { status: "idle", report: "Aucune position EXECUTED ouverte dans la mémoire : rien à gérer. Break-even prévu à 1R, trailing dès 1,3R (position_manager.py sur le PC/MT5, lancement non confirmé ; le site ne déplace pas les stops). Observation seulement : décision inchangée." };
+  }
+  const entree = Number(ouvert.prix_entree), sl = Number(ouvert.stop_loss), tp = Number(ouvert.take_profit);
+  const sens = ouvert.type_signal;
+  if (!(prix > 0) || ![entree, sl].every((x) => Number.isFinite(x) && x > 0) || entree === sl) {
+    return { status: "idle", report: `Position ${sens} EXECUTED (signal ${ouvert.id}) : entrée/stop illisibles dans la mémoire, progression non calculable, rien d'inventé. Observation seulement : décision inchangée.` };
+  }
+  const risque = Math.abs(entree - sl);
+  const progressionR = ((sens === "BUY" ? prix - entree : entree - prix) / risque);
+  const be = sens === "BUY" ? entree + risque : entree - risque;
+  const trailing = sens === "BUY" ? entree + 1.3 * risque : entree - 1.3 * risque;
+  const etat = progressionR >= 1.3
+    ? "zone trailing atteinte (≥ 1,3R)"
+    : progressionR >= 1
+      ? "break-even atteint (≥ 1R), trailing pas encore"
+      : "avant break-even (< 1R)";
+  return {
+    status: progressionR >= 1 ? "ok" : "idle",
+    report: `Position ${sens} EXECUTED (signal ${ouvert.id}, ${ouvert.strategy || "stratégie inconnue"}) : entrée ${entree.toFixed(decimales)}, SL ${sl.toFixed(decimales)}${Number.isFinite(tp) && tp > 0 ? `, TP ${tp.toFixed(decimales)}` : ""}, prix ${prix.toFixed(decimales)}, progression ${progressionR.toFixed(2)}R — ${etat} (break-even à ${be.toFixed(decimales)}, trailing dès ${trailing.toFixed(decimales)}). Le site ne déplace pas les stops : position_manager.py PC/MT5, lancement non confirmé. Observation seulement : décision inchangée.`,
+  };
 }
 
 function etatInitialRobot() {
@@ -645,19 +686,28 @@ export function RobotsProvider({ children }) {
         },
       });
 
+      // Agents branchés pour de vrai en rapport seulement
+      // (29 décembre 2026) : Volume Sniper lit son détecteur
+      // d'absorption M15, Market Intel la cohérence M15/M5/M1 et
+      // les EMA H1, Trailing la position EXECUTED de la mémoire.
+      // Aucun effet sur la décision ci-dessus.
+      const volumeSniperOr = analyzeVolumeSniper(candlesM15);
+      const mtfOr = analyzeMultiTimeframe(candlesM15, candlesM5, candlesM1);
+      const tendanceEmaOr = indicators.trend === "BULLISH" ? "haussière" : indicators.trend === "BEARISH" ? "baissière" : "range";
+      const derniereM5Or = candlesM5[candlesM5.length - 1];
       await ecrireRapportsAgents("XAUUSD", {
         risk: { status: risque.approved ? "ok" : "veto", report: texteCorrectionOr ? `${risque.reason} | ${texteCorrectionOr}` : risque.reason },
-        data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}` },
+        data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}${heureTahiti(derniereM5Or?.time) ? `, dernière M5 ${heureTahiti(derniereM5Or.time)} Polynésie` : ""}, prix ${priceData.price}` },
         news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: news.reason },
         liquidity: { status: sweepHunter.signal ? "ok" : "idle", report: `${texteHunter} | ${veilleOr.texte}` },
         volume: flux.ok
-          ? { status: "ok", report: `Volume Profile M5 (estimé — XM) : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc}` }
-          : { status: "idle", report: flux.raison },
+          ? { status: volumeSniperOr.sniperSignal ? "ok" : "idle", report: `Volume Profile M5 (estimé — XM) : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc} | Absorption M15 (estimé — XM) : volume dernière bougie ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. Observation seulement : décision inchangée.` }
+          : { status: "idle", report: `${flux.raison} | Absorption M15 (estimé — XM) : volume ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. Observation seulement : décision inchangée.` },
         strategie: flux.ok
           ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` }
           : { status: "idle", report: `${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` },
-        market: { status: "ok", report: `Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, RSI H1 ${indicators?.rsi14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc}.` },
-        trailing: { status: "idle", report: "Gestion des positions par position_manager.py sur le PC/MT5 : break-even à 1R, trailing dès 1,3R à 0,8R. Le site ne déplace pas les stops." },
+        market: { status: mtfOr.coherent ? "ok" : "idle", report: `Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason} Observation seulement : décision inchangée.` },
+        trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: sniperOr.report },
       });
 
@@ -767,16 +817,42 @@ export function RobotsProvider({ children }) {
       }
       const veto = !risque.approved || newsBtc.blocked || btcInfo.signal === "NO_TRADE";
       const phase = btcInfo.phase || "--";
+      // Volume Cassure et Retest M15 branchés pour de vrai en
+      // rapport seulement (29 décembre 2026) : vrais chiffres des
+      // bougies Binance du cycle, au lieu de recopier la phase ou
+      // la raison commune. Aucun effet sur la décision ci-dessus.
+      const derniereH1Btc = candles1h[candles1h.length - 1];
+      const volsH1Btc = candles1h.slice(-21, -1).map((c) => c.volume || 0);
+      const volMoyenH1Btc = volsH1Btc.length ? volsH1Btc.reduce((a, x) => a + x, 0) / volsH1Btc.length : 0;
+      const ratioVolBtc = volMoyenH1Btc > 0 ? (derniereH1Btc?.volume || 0) / volMoyenH1Btc : null;
+      const sensBtc = btcInfo.regime === "HAUSSIER" ? "BUY" : btcInfo.regime === "BAISSIER" ? "SELL" : null;
+      const cassureVueBtc = btcInfo.niveau && sensBtc
+        ? (sensBtc === "BUY" ? derniereH1Btc.close > btcInfo.niveau : derniereH1Btc.close < btcInfo.niveau)
+        : null;
+      const texteVolumeBtc = `Volume H1 Binance : dernière bougie fermée${heureTahiti(derniereH1Btc?.time) ? ` (${heureTahiti(derniereH1Btc.time)} Polynésie)` : ""} ${ratioVolBtc == null ? "ratio non calculable" : `${ratioVolBtc.toFixed(2)}x la moyenne des 20 précédentes (confirmation cassure > 1,5x : ${ratioVolBtc > 1.5 ? "oui" : "non"})`}${btcInfo.niveau ? ` ; clôture H1 ${Number(derniereH1Btc.close).toFixed(0)} vs niveau ${Number(btcInfo.niveau).toFixed(0)} : cassure ${cassureVueBtc ? "vue" : "pas encore"}` : " ; pas de niveau H1 net ce cycle"}. Phase stratégie : ${phase}. Observation seulement : décision inchangée.`;
+      const derniereM15Btc = candlesM15[candlesM15.length - 1];
+      const distanceNiveauBtc = btcInfo.niveau ? Math.abs(priceData.price - btcInfo.niveau) : null;
+      const toucheRetestBtc = btcInfo.niveau && sensBtc
+        ? candlesM15.slice(-16).some((c) => sensBtc === "BUY"
+          ? c.low <= btcInfo.niveau * 1.0025 && c.close > btcInfo.niveau
+          : c.high >= btcInfo.niveau * 0.9975 && c.close < btcInfo.niveau)
+        : null;
+      const rejetM15Btc = derniereM15Btc && sensBtc
+        ? (sensBtc === "BUY" ? derniereM15Btc.close > derniereM15Btc.open : derniereM15Btc.close < derniereM15Btc.open)
+        : null;
+      const texteRetestBtc = btcInfo.niveau
+        ? `Retest M15 : prix ${priceData.price.toFixed(0)}, niveau ${Number(btcInfo.niveau).toFixed(0)}, distance ${distanceNiveauBtc.toFixed(0)} (${(distanceNiveauBtc / priceData.price * 100).toFixed(2)} %) ; touche du niveau sur les 16 dernières M15 : ${toucheRetestBtc ? "oui" : "non"} ; dernière M15${heureTahiti(derniereM15Btc?.time) ? ` (${heureTahiti(derniereM15Btc.time)} Polynésie)` : ""} ${derniereM15Btc.close >= derniereM15Btc.open ? "verte" : "rouge"}, rejet dans le sens ${sensBtc || "--"} : ${rejetM15Btc ? "oui" : "non"}. Stratégie : ${btcInfo.reason} Observation seulement : décision inchangée.`
+        : `Retest M15 : pas de niveau H1 net ce cycle, aucun retest à suivre (prix ${priceData.price.toFixed(0)}). Stratégie : ${btcInfo.reason} Observation seulement : décision inchangée.`;
       ecrireRapportsBtc({
         risk: { status: risque.approved ? "ok" : "veto", report: texteCorrectionBtc ? `${risque.reason} | ${texteCorrectionBtc}` : risque.reason },
-        data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}` },
+        data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}${heureTahiti(candlesM5[candlesM5.length - 1]?.time) ? `, dernière M5 ${heureTahiti(candlesM5[candlesM5.length - 1].time)} Polynésie` : ""}, prix ${priceData.price.toFixed(0)}` },
         news: { status: newsBtc.blocked ? "veto" : newsBtc.calendarConnected ? "ok" : "idle", report: newsBtc.reason },
         regime: { status: btcInfo.regime && btcInfo.regime !== "NEUTRE" ? "ok" : "idle", report: `Régime H4 ${btcInfo.regime ? btcInfo.regime.toLowerCase() : "--"} : ${btcInfo.regime === "HAUSSIER" ? "achats seulement" : btcInfo.regime === "BAISSIER" ? "ventes seulement" : "pas de tendance, pas de trade"}.` },
         niveau: { status: btcInfo.niveau ? "ok" : "idle", report: btcInfo.niveau ? `Niveau H1 ${Number(btcInfo.niveau).toFixed(0)} touché ${btcInfo.touches || "--"} fois.` : "En attente d'une consolidation contre un niveau net." },
-        volume: { status: ["Cassure", "Retest"].includes(phase) ? "ok" : "idle", report: phase === "Retest" || btcInfo.signal !== "NO_TRADE" ? "Cassure H1 confirmée, on surveille le retest." : "En attente d'une clôture H1 au-delà du niveau avec volume." },
-        retest: { status: btcInfo.signal === "NO_TRADE" ? "idle" : "ok", report: btcInfo.reason },
+        volume: { status: ratioVolBtc != null && ratioVolBtc > 1.5 && cassureVueBtc ? "ok" : "idle", report: texteVolumeBtc },
+        retest: { status: toucheRetestBtc && rejetM15Btc ? "ok" : "idle", report: texteRetestBtc },
         validation: { status: validationBtc.ok && btcInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: validationBtc.report },
-        trailing: { status: "idle", report: "Gestion des positions par position_manager.py sur le PC/MT5 : break-even à 1R, trailing dès 1,3R à 0,8R." },
+        trailing: rapportTrailing(signauxRef.current.BTCUSD, priceData.price, 0),
       });
 
       patchRobot(ROBOT_BTC, {
