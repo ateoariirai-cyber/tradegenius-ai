@@ -234,7 +234,7 @@ export default function RobotScreen({ symbol }) {
     : "#9fc3e0";
 
   return (
-    <div className="dia-root">
+    <div className="dia-root dia-robot-root">
       <header className="dia-topbar">
         <div className="dia-brand">
           <span className="dia-live-dot" />
@@ -272,7 +272,7 @@ export default function RobotScreen({ symbol }) {
         </div>
       </header>
 
-      <div className="dia-topbar-actions" style={{ marginBottom: 10, flexWrap: "wrap" }}>
+      <div className="dia-topbar-actions dia-controls-row">
         <button
           type="button"
           onClick={() => toggleAgent(ROBOT_SWITCH[symbol])}
@@ -310,7 +310,7 @@ export default function RobotScreen({ symbol }) {
         </button>
       </div>
 
-      <div style={{ margin: "6px 0 10px", fontSize: 11, color: "#5ee7ff" }}>
+      <div className="dia-source-line">
         Source données : <strong>{robot.dataSource}</strong>
         {robot.livePrice && <> — Prix LIVE : <strong>{robot.livePrice.toFixed(2)}</strong></>}
         {xmBalance != null && <> — Capital XM (commun) : <strong>{xmBalance.toFixed(2)} USD</strong></>}
@@ -324,7 +324,7 @@ export default function RobotScreen({ symbol }) {
             {santeOk ? "🟢 Tout répond" : `🔴 ${alertesSante.join(" · ")}`}
           </span>
         </div>
-        <div className="dia-risk-list">
+        <details className="dia-repliable"><summary>Détails santé (données, cycle, calendrier, mémoire, exécuteur)</summary><div className="dia-risk-list">
           <div className="dia-risk-item"><span>Données {estOr ? "Or XM" : "BTC Binance"} : {robot.dataSource} ; dernière bougie M5 {derniereM5?.time ? `${heureTahiti(derniereM5.time)}, ${texteAge(ageM5)}` : "non lue sur cette page"}{donneesFutures ? " — FUTUR, pont à corriger" : donneesFigees ? " — FIGÉ, vérifier pont PC / fenêtre noire / veille" : " — LIVE"}.</span></div>
           <div className="dia-risk-item"><span>Cycle agents : {dernierCycle ? `dernier rapport ${heureTahiti(new Date(dernierCycle).toISOString())}, ${texteAge(ageCycle)}` : "aucun rapport lu sur cette page (les cycles dépendent des pages ouvertes)"}.</span></div>
           <div className="dia-risk-item"><span>Calendrier économique : {calendrierRepond ? `répond — ${rapportNews.report}` : rapportNews ? `muet ou non confirmé — ${rapportNews.report}` : "pas encore lu ce cycle"}.</span></div>
@@ -333,7 +333,7 @@ export default function RobotScreen({ symbol }) {
         </div>
         <div className="dia-agent-msg" style={{ marginTop: 8 }}>
           Surveillance en affichage seulement : aucun nouveau blocage, les protections existantes restent seules à décider.
-        </div>
+        </div></details>
       </section>
 
       <section
@@ -367,7 +367,7 @@ export default function RobotScreen({ symbol }) {
           2026-12-27). Le robot BTC n'a pas de tableau d'agents. */}
       {estOr ? <AgentsReport symbol={symbol} /> : <BtcAgentsReport />}
 
-      <section className="dia-panel" style={{ marginBottom: 12, borderColor: "rgba(94,231,255,0.45)" }}>
+      <section className="dia-panel dia-manuel-panel">
         <div className="dia-panel-header">
           <span className="dia-panel-title">🎯 Prise manuelle ({symbol})</span>
         </div>

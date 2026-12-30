@@ -86,7 +86,7 @@ export default function AgentsReport({ symbol }) {
   const aDesRapportsDirects = Object.keys(directs).length > 0;
 
   return (
-    <section className="dia-panel" style={{ marginBottom: 12, borderColor: "rgba(94,231,255,0.45)" }}>
+    <section className="dia-panel dia-agents-panel">
       <div className="dia-panel-header">
         <span className="dia-panel-title">📋 Rapport des 9 Agents{symbol ? ` — ${symbol}` : ""}</span>
         <button type="button" className="dia-btn-agent" onClick={charger}>

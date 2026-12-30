@@ -24,7 +24,7 @@ export default function BtcAgentsReport() {
   const { rapportsAgents } = useRobots();
   const rapports = rapportsAgents?.BTCUSD || {};
   return (
-    <section className="dia-panel" style={{ marginBottom: 12 }}>
+    <section className="dia-panel dia-agents-panel">
       <div className="dia-panel-header">
         <span className="dia-panel-title">🤖 Les 9 Agents BTC (séparés de l'Or)</span>
         <span className="dia-count-badge">{AGENTS_BTC.length}</span>
