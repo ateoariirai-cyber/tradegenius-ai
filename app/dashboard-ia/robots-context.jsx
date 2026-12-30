@@ -321,6 +321,63 @@ function confirmationZonesH1(reperage, signal, entree) {
   return { points: 0, texte: `zones H1 : entrée M5 ${prixEntree.toFixed(2)} hors de toute zone H1 ${signal} non mitigée, pas de renfort, pas de blocage ajouté` };
 }
 
+// Objectif avant le prochain order block H1 (30 décembre 2026,
+// validé par Ariirai après avis d'Éclair) : signaux robot AMD/ICT
+// Or dans le sens de la tendance daily seulement. L'objectif est
+// placé juste avant le prochain order block H1 en face, dans le
+// sens du trade (SELL baissier : order block acheteur en dessous ;
+// BUY haussier : order block vendeur au-dessus), zones H1 déjà
+// détectées, fraîches (non mitigées) d'abord, plus proche d'abord.
+// Seulement si le ratio reste entre 1,5 et 2,5 fois le risque :
+// en dessous de 1,5 on ne dégrade pas (objectif actuel gardé, la
+// validation finale garde son minimum 1:1,5), au-delà de 2,5
+// l'objectif habituel est conservé. L'adaptation existante aux
+// 50 % daily (ICT) reste prioritaire si elle est plus proche :
+// un objectif actuel plus proche que la zone, ratio >= 1,5, est
+// gardé. Raison affichée dans tous les cas. Manuel non concerné.
+function objectifOrderBlockH1(reperage, info, sensAutorise, milieuDaily) {
+  if (info.signal !== "BUY" && info.signal !== "SELL") return info;
+  const entree = Number(info.entry), sl = Number(info.sl), tpActuel = Number(info.tp);
+  if (![entree, sl, tpActuel].every((x) => Number.isFinite(x) && x > 0)) return info;
+  const risque = Math.abs(entree - sl);
+  if (!(risque > 0)) return info;
+  const garder = (raison) => ({ ...info, reason: `${info.reason} | ${raison}` });
+  if (sensAutorise !== info.signal) {
+    return garder(`objectif habituel gardé (${tpActuel.toFixed(2)}) : pas de tendance daily confirmée dans le sens du signal, objectif order block non appliqué`);
+  }
+  const sensZone = info.signal === "SELL" ? "BUY" : "SELL";
+  const candidates = (reperage?.zones || [])
+    .filter((z) => z.type === "OB" && z.sens === sensZone && !z.mitigee
+      && (info.signal === "SELL" ? z.haut < entree : z.bas > entree))
+    .sort((x, y) => (info.signal === "SELL" ? y.haut - x.haut : x.bas - y.bas) || x.ageHeures - y.ageHeures);
+  if (!candidates.length) {
+    return garder(`objectif habituel gardé (${tpActuel.toFixed(2)}) : aucun order block H1 ${sensZone} frais en face dans le sens du trade`);
+  }
+  const zone = candidates[0];
+  const tampon = 0.02;
+  const cible = info.signal === "SELL" ? zone.haut + tampon : zone.bas - tampon;
+  const ratio = Math.abs(cible - entree) / risque;
+  const nomZone = `order block H1 ${sensZone} ${zone.bas.toFixed(2)}–${zone.haut.toFixed(2)} non mitigé`;
+  if (ratio < 1.5) {
+    return garder(`objectif habituel gardé (${tpActuel.toFixed(2)}) : ${nomZone} trop proche, ratio 1:${ratio.toFixed(2)} sous le minimum 1:1,5, pas de dégradation`);
+  }
+  if (ratio > 2.5) {
+    return garder(`objectif habituel gardé (${tpActuel.toFixed(2)}) : ${nomZone} trop loin, ratio 1:${ratio.toFixed(2)} au-delà de 2,5, on n'attend pas trop`);
+  }
+  const distanceActuelle = Math.abs(tpActuel - entree);
+  const ratioActuel = distanceActuelle / risque;
+  if (distanceActuelle < Math.abs(cible - entree) && ratioActuel >= 1.5) {
+    const aux50 = Number.isFinite(Number(milieuDaily)) && Math.abs(tpActuel - Number(milieuDaily)) < 0.01;
+    return garder(`objectif ${aux50 ? "aux 50 % de la veille" : "actuel"} gardé (${tpActuel.toFixed(2)}, ratio 1:${ratioActuel.toFixed(2)}) : plus proche que le ${nomZone} (cible ${cible.toFixed(2)}, ratio 1:${ratio.toFixed(2)}), priorité à l'objectif le plus proche sans dégrader le ratio`);
+  }
+  return {
+    ...info,
+    tp: Number(cible.toFixed(2)),
+    rr: Number(ratio.toFixed(2)),
+    reason: `${info.reason} | objectif avant le prochain ${nomZone} : TP ${cible.toFixed(2)} juste avant la zone, ratio 1:${ratio.toFixed(2)} (entre 1,5 et 2,5), dans le sens de la tendance daily`,
+  };
+}
+
 function etatInitialRobot() {
   return {
     running: false,
@@ -837,6 +894,10 @@ export function RobotsProvider({ children }) {
         goldInfo = { ...goldInfo, reason: `${tendanceDaily.texte} | ${goldInfo.reason}` };
       }
       goldInfo = { ...goldInfo, tendanceDaily };
+      // Objectif avant le prochain order block H1 (30 décembre
+      // 2026) : ajuste le TP du signal robot dans le sens daily,
+      // ratio 1,5 à 2,5, 50 % daily prioritaires si plus proches.
+      goldInfo = objectifOrderBlockH1(reperageH1, goldInfo, tendanceDaily.sensAutorise, veilleOr.ok ? veilleOr.milieu : null);
 
       // Order Flow + Volume Profile : analyse propre, prise en compte
       // par le robot. Un flux franchement contraire bloque le signal.
