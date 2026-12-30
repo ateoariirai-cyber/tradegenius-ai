@@ -123,7 +123,7 @@ function positionOuverteGraphique(signaux) {
 function rapportTrailing(signaux, prix, decimales, sensAutoriseDaily = null) {
   const motDaily = sensAutoriseDaily === "SELL" ? "baissière" : sensAutoriseDaily === "BUY" ? "haussière" : null;
   const rappelDailyTrailing = sensAutoriseDaily
-    ? ` Tendance daily ${motDaily} : ${sensAutoriseDaily} seulement pour tout nouveau trade.`
+    ? ` Tendance daily ${motDaily} : sens principal ${sensAutoriseDaily} ; petit trade ICT contre seulement si exceptionnel (fusion daily + ICT).`
     : "";
   const ouvert = (signaux || []).find((s) => s.status === "EXECUTED" && !s.closed_at);
   if (!ouvert) {
@@ -351,7 +351,7 @@ function objectifOrderBlockH1(reperage, info, sensAutorise, milieuDaily) {
   const risque = Math.abs(entree - sl);
   if (!(risque > 0)) return info;
   const garder = (raison) => ({ ...info, reason: `${info.reason} | ${raison}` });
-  if (sensAutorise !== info.signal) {
+  if (sensAutorise !== info.signal && !info.fusionDailyIct) {
     return garder(`objectif habituel gardé (${tpActuel.toFixed(2)}) : pas de tendance daily confirmée dans le sens du signal, objectif order block non appliqué`);
   }
   const sensZone = info.signal === "SELL" ? "BUY" : "SELL";
@@ -845,23 +845,63 @@ export function RobotsProvider({ children }) {
       // prise manuelle et BTC inchangés.
       const motTendanceDaily = tendanceDaily.sensAutorise === "SELL"
         ? "baissière" : tendanceDaily.sensAutorise === "BUY" ? "haussière" : "neutre";
+      // Fusion daily + ICT validée par Ariirai le 30 décembre
+      // 2026 : la daily décide le sens principal et l'AMD y reste
+      // strictement ; l'ICT garde ses petits trades, contre la
+      // daily seulement en cas exceptionnel (voir
+      // appliquerTendanceDaily). Jamais pendant une annonce USD
+      // High : le veto calendrier plus bas reste prioritaire.
       const rappelDaily = tendanceDaily.sensAutorise
-        ? `Tendance daily ${motTendanceDaily} : ${tendanceDaily.sensAutorise} seulement.`
+        ? `Tendance daily ${motTendanceDaily} : sens principal ${tendanceDaily.sensAutorise} (AMD dans ce sens seulement) ; petit trade ICT contre la daily seulement si exceptionnel (sweep + displacement + FVG H1/M15 aux 50 % avec rejet + score ≥ 85/100 + objectif proche ratio 1,5–2,5), sinon contraire non tradé.`
         : "Tendance daily neutre : aucun sens imposé.";
-      const etiquetteDaily = (sensCandidat, libelle) => {
+      const etiquetteDaily = (sensCandidat, libelle, exceptionnel = false) => {
         if (!tendanceDaily.sensAutorise || (sensCandidat !== "BUY" && sensCandidat !== "SELL")) return rappelDaily;
-        return sensCandidat === tendanceDaily.sensAutorise
-          ? `${libelle} ${sensCandidat} dans le sens de la tendance daily ${motTendanceDaily} (${tendanceDaily.sensAutorise} seulement).`
-          : `⚠️ ${libelle} ${sensCandidat} contraire à la tendance daily ${motTendanceDaily} (${tendanceDaily.sensAutorise} seulement) : non tradé.`;
+        if (sensCandidat === tendanceDaily.sensAutorise) {
+          return `${libelle} ${sensCandidat} dans le sens principal de la tendance daily ${motTendanceDaily} (${tendanceDaily.sensAutorise}).`;
+        }
+        return exceptionnel
+          ? `${libelle} ${sensCandidat} : petit trade ICT contre daily, exceptionnel (fusion daily + ICT validée, toutes les conditions exceptionnelles réunies).`
+          : `⚠️ ${libelle} ${sensCandidat} contraire à la tendance daily ${motTendanceDaily} (sens principal ${tendanceDaily.sensAutorise}) : non tradé.`;
       };
       const sensDepuisBiais = (biais) => (biais === "HAUSSIER" || biais === "BULLISH" || biais === "acheteur"
         ? "BUY" : biais === "BAISSIER" || biais === "BEARISH" || biais === "vendeur" ? "SELL" : null);
       const appliquerTendanceDaily = (info) => {
         if (!tendanceDaily.sensAutorise || (info.signal !== "BUY" && info.signal !== "SELL")
           || info.signal === tendanceDaily.sensAutorise) return info;
+        // Fusion daily + ICT (30 décembre 2026, validée par
+        // Ariirai) : l'AMD contraire reste refusé, toujours.
+        // Un petit trade ICT contraire n'est autorisé que si
+        // TOUT est exceptionnel : sweep clair + retour +
+        // displacement (déjà exigés par evaluateIctGoldPetitTrade
+        // pour produire le signal), FVG H1/M15 validé aux 50 %
+        // avec rejet (l'order block M15 seul ne suffit pas contre
+        // la daily), score renforcé ≥ 85/100 (le seuil de base
+        // 70 % est inchangé dans le sens daily ; 85 correspond en
+        // pratique au FVG validé, 90 de base, contre 83 avec order
+        // block seul), objectif proche ratio 1,5–2,5 (objectif
+        // 1,5R ou 50 % daily déjà calculés, order block H1 en face
+        // appliqué ensuite si plus proche dans ces bornes).
+        // Le veto annonce USD High plus bas bloque dans tous les
+        // cas. Sinon NO_TRADE, condition manquante nommée.
+        if (info.ictPetitTrade) {
+          const manquantes = [];
+          if (!info.fvgValidation?.ok) manquantes.push("FVG H1/M15 aux 50 % avec rejet manquant (order block M15 seul insuffisant contre la daily)");
+          if (!(Number(info.score) >= 85)) manquantes.push(`score ${info.score ?? "--"}/100 sous le seuil exceptionnel 85/100`);
+          if (!(Number(info.rr) >= 1.5 && Number(info.rr) <= 2.5)) manquantes.push(`objectif ratio 1:${info.rr ?? "--"} hors bornes proches 1,5–2,5`);
+          if (!manquantes.length) {
+            return {
+              ...info, fusionDailyIct: true,
+              reason: `Petit trade ICT contre daily, exceptionnel (fusion daily + ICT validée le 30 décembre 2026) : tendance daily ${motTendanceDaily}, sens principal ${tendanceDaily.sensAutorise}, mais sweep clair + retour + displacement + FVG H1/M15 aux 50 % avec rejet + score ${info.score}/100 ≥ 85 + objectif proche ratio 1:${Number(info.rr).toFixed(2)} : viser le plus ${info.signal === "BUY" ? "haut" : "bas"} avant reprise du sens daily. ${info.reason}`,
+            };
+          }
+          return {
+            ...info, signal: "NO_TRADE", entry: null, sl: null, tp: null,
+            reason: `Petit trade ICT ${info.signal} contraire à la tendance daily ${motTendanceDaily} (sens principal ${tendanceDaily.sensAutorise}) refusé, pas exceptionnel : ${manquantes.join(" ; ")}. ${tendanceDaily.texte} Setup vu mais non tradé : ${info.reason}`,
+          };
+        }
         return {
           ...info, signal: "NO_TRADE", entry: null, sl: null, tp: null,
-          reason: `Signal ${info.signal} refusé par la tendance daily : ${tendanceDaily.texte} Sens refusé : ${info.signal}, prix ${priceData.price.toFixed(2)}. Setup vu mais non tradé : ${info.reason}`,
+          reason: `Signal ${info.signal} refusé par la tendance daily (AMD strictement dans le sens principal ${tendanceDaily.sensAutorise}) : ${tendanceDaily.texte} Sens refusé : ${info.signal}, prix ${priceData.price.toFixed(2)}. Setup vu mais non tradé : ${info.reason}`,
         };
       };
       // Repérage H1 order blocks + FVG (29 décembre 2026, validé
@@ -1127,7 +1167,7 @@ export function RobotsProvider({ children }) {
           ? ` | ⚠️ Correspondance daily : ${contrairesMarket.map(([nom, sens]) => `${nom} ${sens}`).join(", ")} contraire(s) à la tendance daily ${motTendanceDaily} (${tendanceDaily.sensAutorise} seulement) : observation seulement, non tradé(s).`
           : ` | Correspondance daily : aucun biais contraire affiché ci-dessus, ${rappelDaily}`;
       const texteCorrespondanceStrategie = tendanceDaily.sensAutorise
-        ? ` | Correspondance daily : ${rappelDaily} Tout candidat/setup contraire mentionné ci-dessus est non tradé.`
+        ? ` | Correspondance daily (fusion daily + ICT) : ${rappelDaily} Tout candidat/setup contraire mentionné ci-dessus est non tradé, sauf petit trade ICT exceptionnel étiqueté comme tel.`
         : ` | Correspondance daily : ${rappelDaily}`;
       const candidatContraireDaily = (sens) => Boolean(tendanceDaily.sensAutorise
         && (sens === "BUY" || sens === "SELL") && sens !== tendanceDaily.sensAutorise);
@@ -1148,7 +1188,7 @@ export function RobotsProvider({ children }) {
           : { status: "idle", report: `${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` },
         market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte}.${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + texteCorrespondanceMarket },
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2, tendanceDaily.sensAutorise),
-        sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${sniperOr.report} ${(goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? etiquetteDaily(goldInfo.signal, "Signal validé") : rappelDaily}` },
+        sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${sniperOr.report} ${(goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? etiquetteDaily(goldInfo.signal, "Signal validé", Boolean(goldInfo.fusionDailyIct)) : rappelDaily}` },
       });
 
       if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
