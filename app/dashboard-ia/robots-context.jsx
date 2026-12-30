@@ -889,6 +889,25 @@ export function RobotsProvider({ children }) {
       }
       const veto = !risque.approved || goldInfo.signal === "NO_TRADE";
 
+      // Repères dessinés sur le graphique Or (29 décembre 2026,
+      // demande d'Ariirai : « il faut qu'il dessine d'abord le
+      // plus haut, le plus bas, comme la bougie journalière ») :
+      // mêmes niveaux PDH/PDL/50 % et mêmes 3 zones H1 les plus
+      // proches que les rapports, transmis au graphique pour
+      // affichage seulement. Aucun effet sur la décision ; si
+      // les niveaux sont indisponibles, rien n'est dessiné.
+      goldInfo = {
+        ...goldInfo,
+        reperesGraphique: {
+          pdhPdl: veilleOr.ok
+            ? { pdh: veilleOr.pdh, pdl: veilleOr.pdl, milieu: veilleOr.milieu }
+            : null,
+          zonesH1: (reperageH1.zones || []).slice(0, 3).map((z) => ({
+            type: z.type, sens: z.sens, bas: z.bas, haut: z.haut, mitigee: z.mitigee,
+          })),
+        },
+      };
+
       patchRobot(ROBOT_OR, {
         dataSource: `${priceData.source || "XM"} — ${priceData.status}`,
         bougiesM5: candlesM5,

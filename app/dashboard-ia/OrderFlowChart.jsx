@@ -252,6 +252,28 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const liqHaut = Math.max(...candles.map((c) => c.high));
   const liqBas = Math.min(...candles.map((c) => c.low));
 
+  // Repères du robot dessinés sur le graphique Or (29 décembre
+  // 2026, demande d'Ariirai) : lignes PDH/PDL/50 % de la bougie
+  // daily de la veille et 3 zones H1 FVG/order block les plus
+  // proches, mêmes niveaux que les rapports (transmis par
+  // robots-context.jsx dans info.reperesGraphique). Affichage
+  // seulement, Or uniquement, BTC inchangé. L'échelle de prix
+  // n'est PAS élargie pour les faire entrer (ne pas aggraver le
+  // « tout bouge ») : un repère hors de la fenêtre visible
+  // n'est simplement pas dessiné, rien d'inventé.
+  const reperes = estOr ? info?.reperesGraphique : null;
+  const dansFenetre = (p) => p != null && Number.isFinite(Number(p))
+    && Number(p) >= bas - marge && Number(p) <= haut + marge;
+  const lignesDaily = reperes?.pdhPdl
+    ? [
+        { label: "PDH", prix: reperes.pdhPdl.pdh, couleur: "#ff4d6d" },
+        { label: "50 % daily", prix: reperes.pdhPdl.milieu, couleur: "#ffd166" },
+        { label: "PDL", prix: reperes.pdhPdl.pdl, couleur: "#22ff88" },
+      ].filter((l) => dansFenetre(l.prix))
+    : [];
+  const zonesH1 = (reperes?.zonesH1 || []).slice(0, 3)
+    .filter((z) => z && dansFenetre((Number(z.bas) + Number(z.haut)) / 2));
+
   return (
     <div className="dia-panel dia-of-panel">
       {header}
@@ -311,7 +333,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         puis le prix est revenu dans le range (SH au-dessus, SB en dessous).
         Lignes pointillées cyan = liquidité (plus haut / plus bas récents), orange = POC.
         {estOr
-          ? "Pour l'Or, ces mêmes bulles servent de confirmation renforcée des signaux AMD/ICT (estimé — XM), jamais de déclencheur seul."
+          ? "Pour l'Or, ces mêmes bulles servent de confirmation renforcée des signaux AMD/ICT (estimé — XM), jamais de déclencheur seul. Lignes PDH (rose), 50 % daily (jaune) et PDL (verte) = bougie daily de la veille ; bandes translucides = zones H1 FVG/order block les plus proches du robot (ligne pointillée = 50 % du FVG), affichées seulement si elles sont dans la fenêtre visible."
           : "Affichage seulement, pas un signal de trade."}
       </div>
 
@@ -375,6 +397,47 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         <text x={x0 + 4} y={yPrix(liqBas) + 13} fill="#5ee7ff" fontSize="10" fontWeight="700">
           Liquidité bas {fmtAxe(liqBas, estOr, pasAxe)}
         </text>
+        {/* Zones H1 FVG/order block du robot (Or, affichage
+            seulement) : bandes translucides derrière les bougies,
+            étiquette sens/type à droite, 50 % du FVG en pointillés */}
+        {zonesH1.map((z, i) => {
+          const couleur = z.sens === "BUY" ? "#22ff88" : "#c084fc";
+          const yHautZone = Math.max(yPrix(Number(z.haut)), yPrix0);
+          const yBasZone = Math.min(yPrix(Number(z.bas)), yPrix1);
+          const milieuZone = (Number(z.bas) + Number(z.haut)) / 2;
+          return (
+            <g key={`zone-h1-${i}`}>
+              <rect x={x0} y={yHautZone} width={x1 - x0}
+                height={Math.max(yBasZone - yHautZone, 1)}
+                fill={couleur} fillOpacity={z.mitigee ? 0.05 : 0.13} />
+              <line x1={x0} x2={x1} y1={yHautZone} y2={yHautZone}
+                stroke={couleur} strokeWidth="1" opacity="0.55" />
+              <line x1={x0} x2={x1} y1={yBasZone} y2={yBasZone}
+                stroke={couleur} strokeWidth="1" opacity="0.55" />
+              {z.type === "FVG" && (
+                <line x1={x0} x2={x1} y1={yPrix(milieuZone)} y2={yPrix(milieuZone)}
+                  stroke={couleur} strokeWidth="1.2" strokeDasharray="5 4" opacity="0.9" />
+              )}
+              <text x={x1 - 4} y={Math.min(Math.max(yPrix(milieuZone) - 3, yPrix0 + 10), yPrix1 - 3)}
+                textAnchor="end" fill={couleur} fontSize="10" fontWeight="800">
+                {z.type === "OB" ? "Order block" : "FVG"} H1 {z.sens}
+                {z.type === "FVG" ? ` · 50 % ${fmtAxe(milieuZone, estOr, pasAxe)}` : ""}
+                {z.mitigee ? " · mitigée" : ""}
+              </text>
+            </g>
+          );
+        })}
+        {/* Lignes PDH / 50 % / PDL de la bougie daily de la veille */}
+        {lignesDaily.map((l) => (
+          <g key={`daily-${l.label}`}>
+            <line x1={x0} x2={x1} y1={yPrix(l.prix)} y2={yPrix(l.prix)}
+              stroke={l.couleur} strokeWidth="1.6" strokeDasharray="10 5" opacity="0.9" />
+            <text x={x0 + 150} y={yPrix(l.prix) - 4} fill={l.couleur}
+              fontSize="11" fontWeight="800">
+              {l.label} {fmtAxe(l.prix, estOr, pasAxe)}
+            </text>
+          </g>
+        ))}
         {candles.map((c, i) => {
           const cx = x0 + i * pasX + pasX / 2;
           const hausse = c.close >= c.open;
