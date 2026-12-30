@@ -33,7 +33,7 @@ import { fetchMarketPrice, fetchHistoricalData } from "../../lib/data-engine";
 import { calculateAllIndicators } from "../../lib/indicators-engine";
 import { evaluateBtcTrend } from "../../lib/btc-trend-strategy";
 import { fetchXauPrice, fetchXauHistorical } from "../../lib/xau-data";
-import { evaluateAmdGold, evaluateIctGoldPetitTrade } from "../../lib/amd-strategy";
+import { evaluateAmdGold, evaluateIctGoldPetitTrade, niveauxPdhPdl } from "../../lib/amd-strategy";
 import { analyserOrderFlowProfile, fluxConfirmeSignal } from "../../lib/orderflow-profile";
 import { checkRiskGuardianVeto } from "../../lib/risk-engine";
 import { checkNews } from "../../lib/news-intelligence-agent";
@@ -476,8 +476,12 @@ export function RobotsProvider({ children }) {
       // qui restent : une seule position par symbole côté
       // exécuteur, anti-doublon du même signal, order flow,
       // Sniper Entry, Risk Guardian et limites de perte exécuteur.
+      // PDH/PDL/50 % de la bougie daily de la veille (29 décembre
+      // 2026) : confirmation ICT Or uniquement, jamais déclencheur,
+      // jamais sur le BTC. Niveaux affichés dans les rapports.
+      const veilleOr = niveauxPdhPdl(candles1h);
       if (goldInfo.signal === "NO_TRADE") {
-        const ict = evaluateIctGoldPetitTrade({ candlesM5, price: priceData.price });
+        const ict = evaluateIctGoldPetitTrade({ candlesM5, candlesM15, candles1h, price: priceData.price });
         if (ict.signal === "BUY" || ict.signal === "SELL") {
           goldInfo = ict;
         } else {
@@ -552,7 +556,7 @@ export function RobotsProvider({ children }) {
         risk: { status: risque.approved ? "ok" : "veto", report: risque.reason },
         data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}` },
         news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: news.reason },
-        liquidity: { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: goldInfo.reason },
+        liquidity: { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `${goldInfo.reason} | ${veilleOr.texte}` },
         volume: flux.ok
           ? { status: "ok", report: `Volume Profile M5 : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc}` }
           : { status: "idle", report: flux.raison },
