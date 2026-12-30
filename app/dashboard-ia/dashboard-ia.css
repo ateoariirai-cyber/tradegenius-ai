@@ -674,3 +674,8 @@ input[type="number"] { border-radius: 999px !important; }
 @media (min-width: 1100px) {
   .dia-robot-root { grid-template-columns: minmax(0, 1.75fr) minmax(400px, 1fr); }
 }
+/* Têtes un peu plus petites (demandé par Ariirai, 30 décembre
+   2026) : mêmes portraits que la maquette, hauteur réduite pour
+   laisser plus de place au graphique et aux rapports. */
+.dia-agent-avatar { height: 78px; }
+@media (max-width: 1099px) { .dia-agent-avatar { height: 72px; } }
