@@ -115,21 +115,29 @@ function sensBougiesRecentes(candles) {
   return { sens: fin > debut ? "BUY" : "SELL", preuve: `clôtures des ${fermees.length} dernières bougies du cycle ${debut} → ${fin}` };
 }
 
-// Trailing Stop / Trailing BTC branchés pour de vrai en RAPPORT
-// SEULEMENT (29 décembre 2026, demande d'Ariirai) : le site lit le
-// dernier signal EXECUTED encore ouvert dans la mémoire et calcule
-// la progression en R vers le break-even (1R) et le trailing (1,3R).
-// Le site ne déplace aucun stop : position_manager.py sur le PC/MT5
-// reste le seul gestionnaire, et son lancement n'est pas confirmé.
-// Position ouverte prouvée par la mémoire des signaux (demande
-// d'Ariirai, 29 décembre 2026 : voir les prises de position du
-// robot sur le graphique, stop-loss et take-profit compris) :
-// dernier signal EXECUTED non fermé, rien d'inventé — si la
-// mémoire n'en contient pas, null et rien n'est dessiné.
-// Affichage seulement, aucune décision touchée.
-function positionOuverteGraphique(signaux) {
-  const ouvert = (signaux || []).find((s) => s.status === "EXECUTED" && !s.closed_at);
-  if (!ouvert) return null;
+// Vérité position (30 décembre 2026, correction demandée par
+// Ariirai) : seul le battement frais de l'exécuteur dit si MT5 a
+// vraiment une position du robot pour ce symbole. Un vieux signal
+// EXECUTED sans résultat dans la mémoire ne prouve plus une
+// position ouverte. Battement absent ou de plus de 60 s :
+// position non vérifiable, aucune ligne inventée. Aucune
+// fermeture ni aucun résultat n'est inventé en base.
+function etatPositionMt5(signaux, symbol, battement) {
+  const signalMemoire = (signaux || []).find((x) => x.status === "EXECUTED" && !x.closed_at) || null;
+  const ageSec = battement?.cree_le
+    ? Math.max(0, Math.round((Date.now() - new Date(battement.cree_le).getTime()) / 1000))
+    : null;
+  const brut = String(battement?.positions || "");
+  const m = brut.match(new RegExp(`${symbol}:(\\d+)`));
+  const nombre = m ? Number(m[1]) : null;
+  const verifiable = ageSec != null && ageSec <= 60 && Number.isFinite(nombre);
+  return { verifiable, ageSec, nombre: verifiable ? nombre : null, signalMemoire };
+}
+
+function positionOuverteGraphique(signaux, symbol, battement) {
+  const etat = etatPositionMt5(signaux, symbol, battement);
+  if (!etat.verifiable || etat.nombre === 0 || !etat.signalMemoire) return null;
+  const ouvert = etat.signalMemoire;
   const entree = Number(ouvert.prix_entree);
   const sl = Number(ouvert.stop_loss);
   const tp = Number(ouvert.take_profit);
@@ -143,24 +151,26 @@ function positionOuverteGraphique(signaux) {
   };
 }
 
-// sensAutoriseDaily : Or uniquement (30 décembre 2026, demande
-// d'Ariirai : les agents doivent correspondre à la tendance
-// daily). Une position déjà ouverte contraire à la tendance
-// daily actuelle est dite en clair ; le BTC appelle sans ce
-// paramètre et son rapport ne change pas.
-function rapportTrailing(signaux, prix, decimales, sensAutoriseDaily = null) {
+function rapportTrailing(signaux, prix, decimales, sensAutoriseDaily = null, symbol = "XAUUSD", battement = null) {
   const motDaily = sensAutoriseDaily === "SELL" ? "baissière" : sensAutoriseDaily === "BUY" ? "haussière" : null;
   const rappelDailyTrailing = sensAutoriseDaily
     ? ` Tendance daily ${motDaily} : sens principal ${sensAutoriseDaily} ; petit trade ICT contre seulement si exceptionnel (fusion daily + ICT).`
     : "";
-  const ouvert = (signaux || []).find((s) => s.status === "EXECUTED" && !s.closed_at);
+  const etatMt5 = etatPositionMt5(signaux, symbol, battement);
+  if (!etatMt5.verifiable) {
+    return { status: "idle", report: `Position MT5 ${symbol} non vérifiable : battement exécuteur ${etatMt5.ageSec == null ? "absent" : `vieux de ${etatMt5.ageSec} s`}. Un ancien signal EXECUTED en mémoire ne prouve pas une position ouverte, rien n'est affirmé. Break-even prévu à 1R, trailing dès 1,3R sur le PC/MT5 ; le site ne déplace pas les stops. Observation seulement : décision inchangée.${rappelDailyTrailing}` };
+  }
+  if (etatMt5.nombre === 0) {
+    return { status: "idle", report: `Aucune position MT5 ${symbol} : battement frais de l'exécuteur (il y a ${etatMt5.ageSec} s) rapporte ${symbol}:0. ${etatMt5.signalMemoire ? `L'ancien signal EXECUTED n°${etatMt5.signalMemoire.id} sans résultat en mémoire est ignoré pour l'affichage, sans inventer sa fermeture ni son résultat. ` : ""}Rien à gérer. Break-even prévu à 1R, trailing dès 1,3R sur le PC/MT5 ; le site ne déplace pas les stops. Observation seulement : décision inchangée.${rappelDailyTrailing}` };
+  }
+  const ouvert = etatMt5.signalMemoire;
   if (!ouvert) {
-    return { status: "idle", report: `Aucune position EXECUTED ouverte dans la mémoire : rien à gérer. Break-even prévu à 1R, trailing dès 1,3R (position_manager.py sur le PC/MT5, lancement non confirmé ; le site ne déplace pas les stops). Observation seulement : décision inchangée.${rappelDailyTrailing}` };
+    return { status: "idle", report: `Position MT5 ${symbol} confirmée par battement frais (${etatMt5.nombre} position(s), il y a ${etatMt5.ageSec} s), mais détails entrée/stop absents de la mémoire : progression non calculable, aucune ligne inventée. Le site ne déplace pas les stops. Observation seulement : décision inchangée.${rappelDailyTrailing}` };
   }
   const entree = Number(ouvert.prix_entree), sl = Number(ouvert.stop_loss), tp = Number(ouvert.take_profit);
   const sens = ouvert.type_signal;
   if (!(prix > 0) || ![entree, sl].every((x) => Number.isFinite(x) && x > 0) || entree === sl) {
-    return { status: "idle", report: `Position ${sens} EXECUTED (signal ${ouvert.id}) : entrée/stop illisibles dans la mémoire, progression non calculable, rien d'inventé.${sensAutoriseDaily && sens !== sensAutoriseDaily ? ` ⚠️ Position déjà ouverte contraire à la tendance daily ${motDaily} actuelle (${sensAutoriseDaily} seulement) : gestion de la position existante seulement, aucun nouveau trade ${sens}.` : ""} Observation seulement : décision inchangée.${rappelDailyTrailing}` };
+    return { status: "idle", report: `Position MT5 ${symbol} ${sens} confirmée par battement frais (${etatMt5.nombre} position(s), signal mémoire ${ouvert.id}) : entrée/stop illisibles dans la mémoire, progression non calculable, rien d'inventé. Observation seulement : décision inchangée.${rappelDailyTrailing}` };
   }
   const risque = Math.abs(entree - sl);
   const progressionR = ((sens === "BUY" ? prix - entree : entree - prix) / risque);
@@ -173,7 +183,7 @@ function rapportTrailing(signaux, prix, decimales, sensAutoriseDaily = null) {
       : "avant break-even (< 1R)";
   return {
     status: progressionR >= 1 ? "ok" : "idle",
-    report: `Position ${sens} EXECUTED (signal ${ouvert.id}, ${ouvert.strategy || "stratégie inconnue"}) : entrée ${entree.toFixed(decimales)}, SL ${sl.toFixed(decimales)}${Number.isFinite(tp) && tp > 0 ? `, TP ${tp.toFixed(decimales)}` : ""}, prix ${prix.toFixed(decimales)}, progression ${progressionR.toFixed(2)}R — ${etat} (break-even à ${be.toFixed(decimales)}, trailing dès ${trailing.toFixed(decimales)}).${sensAutoriseDaily && sens !== sensAutoriseDaily ? ` ⚠️ Position déjà ouverte contraire à la tendance daily ${motDaily} actuelle (${sensAutoriseDaily} seulement) : gestion de la position existante seulement, aucun nouveau trade ${sens}.` : ""} Le site ne déplace pas les stops : position_manager.py PC/MT5, lancement non confirmé. Observation seulement : décision inchangée.${rappelDailyTrailing}`,
+    report: `Position MT5 ${symbol} ${sens} confirmée par battement frais (${etatMt5.nombre} position(s), il y a ${etatMt5.ageSec} s, signal mémoire ${ouvert.id}, ${ouvert.strategy || "stratégie inconnue"}) : entrée ${entree.toFixed(decimales)}, SL ${sl.toFixed(decimales)}${Number.isFinite(tp) && tp > 0 ? `, TP ${tp.toFixed(decimales)}` : ""}, prix ${prix.toFixed(decimales)}, progression ${progressionR.toFixed(2)}R — ${etat} (break-even à ${be.toFixed(decimales)}, trailing dès ${trailing.toFixed(decimales)}).${sensAutoriseDaily && sens !== sensAutoriseDaily ? ` ⚠️ Position MT5 déjà ouverte contraire à la tendance daily ${motDaily} actuelle (${sensAutoriseDaily} seulement) : gestion de la position existante seulement, aucun nouveau trade ${sens}.` : ""} Le site ne déplace pas les stops : position_manager.py PC/MT5. Observation seulement : décision inchangée.${rappelDailyTrailing}`,
   };
 }
 
@@ -809,6 +819,7 @@ export function RobotsProvider({ children }) {
   // Lecture seulement, indépendante des cycles agents : la Santé
   // doit le voir même en APERÇU, sans lancer de cycle.
   const [battementExecuteur, setBattementExecuteur] = useState(null);
+  const battementRef = useRef(null);
 
   // Miroirs en ref pour les minuteurs (évite de relancer les intervalles).
   const controlsRef = useRef(agentControls);
@@ -912,14 +923,16 @@ export function RobotsProvider({ children }) {
       const m = rapport.match(new RegExp(`${nom}=([^\\s]+)`));
       return m ? m[1] : null;
     };
-    setBattementExecuteur({
+    const battementLu = {
       cree_le: data[0].cree_le,
       solde: champ("solde"),
       equite: champ("equite"),
       symboles: champ("symboles"),
       positions: champ("positions"),
       report: rapport,
-    });
+    };
+    battementRef.current = battementLu;
+    setBattementExecuteur(battementLu);
   }, []);
 
   useEffect(() => {
@@ -1542,7 +1555,8 @@ export function RobotsProvider({ children }) {
       if (news.blocked && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
         const sensSignalOr = goldInfo.signal;
         const dataOr = sensBougiesRecentes(candlesM5);
-        const posOr = positionOuverteGraphique(signauxRef.current.XAUUSD);
+        const etatPosOr = etatPositionMt5(signauxRef.current.XAUUSD, "XAUUSD", battementRef.current);
+        const posOr = positionOuverteGraphique(signauxRef.current.XAUUSD, "XAUUSD", battementRef.current);
         const votesOr = [
           { nom: "Risk Guardian", sens: risque.approved ? sensSignalOr : null, preuve: `contrôle risque réel : ${risque.reason}` },
           { nom: "Data Engine", sens: dataOr.sens, preuve: `données XM ${priceData.status}, ${dataOr.preuve}` },
@@ -1551,7 +1565,7 @@ export function RobotsProvider({ children }) {
           { nom: "Volume Sniper", sens: volumeSniperOr.sniperSignal || sensDepuisBiais(flux.sens), preuve: volumeSniperOr.sniperSignal ? `absorption M15 réelle : ${volumeSniperOr.sniperReason}` : `pas d'absorption sniper, flux volume estimé — XM ${flux.sens || "illisible"} (biais ${flux.biais ?? "--"}/100)` },
           { nom: "Market Intel", sens: mtfOr.coherent ? mtfOr.direction : sensDepuisBiais(indicators.trend), preuve: mtfOr.coherent ? `cohérence M15/M5/M1 réelle : ${mtfOr.reason}` : `pas de cohérence M15/M5/M1, tendance EMA H1 ${indicators.trend}` },
           { nom: "Order Flow / Stratégie", sens: sensDepuisBiais(flux.sens), preuve: `flux estimé — XM réel du cycle : ${flux.raison}` },
-          { nom: "Trailing Stop", sens: !posOr ? sensSignalOr : posOr.sens, preuve: !posOr ? "contrôle mémoire réel : aucune position EXECUTED ouverte contraire" : `position ouverte ${posOr.sens} dans la mémoire des signaux` },
+          { nom: "Trailing Stop", sens: !etatPosOr.verifiable ? null : etatPosOr.nombre === 0 ? sensSignalOr : posOr?.sens || null, preuve: !etatPosOr.verifiable ? "position MT5 non vérifiable : battement exécuteur absent ou périmé" : etatPosOr.nombre === 0 ? "battement frais : aucune position MT5 XAUUSD" : posOr ? `battement frais : position MT5 ${posOr.sens} confirmée` : "battement frais : position MT5 confirmée mais sens absent de la mémoire" },
           { nom: "Sniper Entry", sens: sniperOr.ok ? sensSignalOr : null, preuve: `validation réelle entrée/SL/TP/ratio : ${sniperOr.report}` },
         ];
         const consensusOr = consensusAnnonce(votesOr, sensSignalOr, scorePctOr);
@@ -1588,7 +1602,7 @@ export function RobotsProvider({ children }) {
               && Math.abs(z.bas - suiviFvgOr.zone.bas) < 0.01
               && Math.abs(z.haut - suiviFvgOr.zone.haut) < 0.01),
           })),
-          position: positionOuverteGraphique(signauxRef.current.XAUUSD),
+          position: positionOuverteGraphique(signauxRef.current.XAUUSD, "XAUUSD", battementRef.current),
         },
       };
 
@@ -1658,7 +1672,7 @@ export function RobotsProvider({ children }) {
           ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` }
           : { status: "idle", report: `${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` },
         market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte} | Validation H1 seule Or : ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${liquiditeOr.texte} | ${preparationOr.texte} | ${confM5Or.texte}${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + texteCorrespondanceMarket },
-        trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2, tendanceDaily.sensAutorise),
+        trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2, tendanceDaily.sensAutorise, "XAUUSD", battementRef.current),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${sniperOr.report} ${(goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? etiquetteDaily(goldInfo.signal, "Signal validé", Boolean(goldInfo.fusionDailyIct)) : rappelDaily}` },
       };
       if (texteAnnonceOr) {
@@ -1871,7 +1885,8 @@ export function RobotsProvider({ children }) {
       if (newsBtc.blocked && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
         const sensSignalBtc = btcInfo.signal;
         const dataBtc = sensBougiesRecentes(candlesM5);
-        const posBtc = positionOuverteGraphique(signauxRef.current.BTCUSD);
+        const etatPosBtc = etatPositionMt5(signauxRef.current.BTCUSD, "BTCUSD", battementRef.current);
+        const posBtc = positionOuverteGraphique(signauxRef.current.BTCUSD, "BTCUSD", battementRef.current);
         const deltaBtc = petitBtc.petit?.delta4;
         const votesBtc = [
           { nom: "Risk BTC", sens: risque.approved ? sensSignalBtc : null, preuve: `contrôle risque réel : ${risque.reason}` },
@@ -1882,7 +1897,7 @@ export function RobotsProvider({ children }) {
           { nom: "Volume Cassure", sens: deltaBtc == null || deltaBtc === 0 ? null : deltaBtc > 0 ? "BUY" : "SELL", preuve: deltaBtc == null ? "delta taker-buy Binance absent ce cycle" : `order flow Binance réel : delta M15 1 h ${deltaBtc.toFixed(1)}, CVD 3 h ${petitBtc.petit.delta12.toFixed(1)}, volume H1 ${ratioVolBtc == null ? "ratio illisible" : `${ratioVolBtc.toFixed(2)}x`}` },
           { nom: "Retest M15", sens: petitBtc.signal === "BUY" || petitBtc.signal === "SELL" ? petitBtc.signal : toucheRetestBtc && rejetM15Btc ? sensBtc : null, preuve: petitBtc.signal === "BUY" || petitBtc.signal === "SELL" ? `petit trade M15 réel validé : ${petitBtc.textePetit}` : btcInfo.niveau ? `retest réel : touche du niveau ${toucheRetestBtc ? "oui" : "non"}, rejet dernière M15 ${rejetM15Btc ? "oui" : "non"}` : "aucun niveau à retester ce cycle" },
           { nom: "Validation Finale BTC", sens: validationBtc.ok ? sensSignalBtc : null, preuve: `validation réelle entrée/SL/TP/ratio : ${validationBtc.report}` },
-          { nom: "Trailing BTC", sens: !posBtc ? sensSignalBtc : posBtc.sens, preuve: !posBtc ? "contrôle mémoire réel : aucune position EXECUTED ouverte contraire" : `position ouverte ${posBtc.sens} dans la mémoire des signaux` },
+          { nom: "Trailing BTC", sens: !etatPosBtc.verifiable ? null : etatPosBtc.nombre === 0 ? sensSignalBtc : posBtc?.sens || null, preuve: !etatPosBtc.verifiable ? "position MT5 non vérifiable : battement exécuteur absent ou périmé" : etatPosBtc.nombre === 0 ? "battement frais : aucune position MT5 BTCUSD" : posBtc ? `battement frais : position MT5 ${posBtc.sens} confirmée` : "battement frais : position MT5 confirmée mais sens absent de la mémoire" },
         ];
         const consensusBtc = consensusAnnonce(votesBtc, sensSignalBtc, btcInfo.score ?? null);
         texteAnnonceBtc = consensusBtc.texte;
@@ -1902,7 +1917,7 @@ export function RobotsProvider({ children }) {
         volume: { status: (ratioVolBtc != null && ratioVolBtc > 1.5 && cassureVueBtc) || petitBtc.petit?.fluxDansSens ? "ok" : "idle", report: `${texteVolumeBtc}${deltaM15Btc}` },
         retest: { status: (toucheRetestBtc && rejetM15Btc) || petitBtc.signal === "BUY" || petitBtc.signal === "SELL" ? "ok" : "idle", report: `${texteRetestBtc}${rappelPetitBtc}` },
         validation: { status: validationBtc.ok && btcInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${validationBtc.report}${btcInfo.signal === "BUY" || btcInfo.signal === "SELL" ? ` Signal ${strategieBtcNom} ${btcInfo.signal} score ${btcInfo.score}/100 (seuil de base ${seuilBaseBtc}/100) envoyé à la chaîne démo existante si aucun veto.` : ` Aucun signal BTC à envoyer ce cycle.${rappelPetitBtc}`}` },
-        trailing: rapportTrailing(signauxRef.current.BTCUSD, priceData.price, 0),
+        trailing: rapportTrailing(signauxRef.current.BTCUSD, priceData.price, 0, null, "BTCUSD", battementRef.current),
       };
       if (texteAnnonceBtc) {
         for (const cle of Object.keys(rapportsBtc)) rapportsBtc[cle] = { ...rapportsBtc[cle], report: `${rapportsBtc[cle].report} | ${texteAnnonceBtc}` };
@@ -1914,7 +1929,7 @@ export function RobotsProvider({ children }) {
       // seulement, même mémoire que le rapport Trailing BTC).
       btcInfo = {
         ...btcInfo,
-        reperesGraphique: { position: positionOuverteGraphique(signauxRef.current.BTCUSD) },
+        reperesGraphique: { position: positionOuverteGraphique(signauxRef.current.BTCUSD, "BTCUSD", battementRef.current) },
       };
 
       patchRobot(ROBOT_BTC, {

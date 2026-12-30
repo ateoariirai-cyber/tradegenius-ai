@@ -367,12 +367,12 @@ export default function OrderFlowChart({ symbol, info, livePrice, overlay = null
     : [];
   const zonesH1 = (reperes?.zonesH1 || []).slice(0, 3)
     .filter((z) => z && dansFenetre((Number(z.bas) + Number(z.haut)) / 2));
-  // Position ouverte du robot (Or et BTC, demande d'Ariirai) :
-  // signal EXECUTED non fermé de la mémoire des signaux, transmis
-  // par robots-context.jsx. Lignes entrée / stop-loss /
-  // take-profit étiquetées avec prix, sur tous les timeframes,
-  // seulement si dans la fenêtre visible (échelle non élargie).
-  // Aucune position en mémoire = rien dessiné, rien d'inventé.
+  // Position MT5 du robot (Or et BTC) : transmise par
+  // robots-context.jsx seulement si le battement frais de
+  // l'exécuteur confirme une position MT5 pour ce symbole.
+  // Lignes entrée / stop-loss / take-profit étiquetées avec
+  // prix, seulement si dans la fenêtre visible. Battement
+  // absent/périmé ou MT5 vide = rien dessiné, rien d'inventé.
   const position = reperes?.position || null;
   const lignesPosition = position
     ? [
