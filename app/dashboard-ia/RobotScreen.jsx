@@ -172,7 +172,9 @@ export default function RobotScreen({ symbol }) {
 
   const handleManualTrade = async (side) => {
     if (!manualConfirm || manualSending) return;
-    const priceNum = Number(manualPrice);
+    // BTC sur le graphique : prix LIVE au moment du clic (pas de
+    // champ à remplir). Or : prix du panneau, comme avant.
+    const priceNum = !estOr && robot.livePrice ? robot.livePrice : Number(manualPrice);
     if (!Number.isFinite(priceNum) || priceNum <= 0) {
       setManualMessage("❌ Prix invalide.");
       return;
@@ -367,6 +369,11 @@ export default function RobotScreen({ symbol }) {
           2026-12-27). Le robot BTC n'a pas de tableau d'agents. */}
       {estOr ? <AgentsReport symbol={symbol} /> : <BtcAgentsReport />}
 
+      {/* Or : panneau prise manuelle comme avant. BTC : petits
+          boutons BUY/SELL en surimpression sur le graphique, comme
+          TradingView (demandé par Ariirai, 30 décembre 2026), pas
+          de grand panneau au-dessus, pas de doublon. */}
+      {estOr && (
       <section className="dia-panel dia-manuel-panel">
         <div className="dia-panel-header">
           <span className="dia-panel-title">🎯 Prise manuelle ({symbol})</span>
@@ -391,6 +398,7 @@ export default function RobotScreen({ symbol }) {
         </div>
         {manualMessage && <div style={{ marginTop: 8, fontSize: 12, color: "#9fc3e0" }}>{manualMessage}</div>}
       </section>
+      )}
 
       <section className="dia-metrics">
         <div className="dia-metric-box"><span className="dia-metric-label">Symbole</span><span className="dia-metric-val">{symbol}</span></div>
@@ -407,7 +415,33 @@ export default function RobotScreen({ symbol }) {
       {/* Graphique Order Flow en pleine largeur de l'écran : BTC réel
           Binance, Or estimé XM. Affichage/confirmation seulement, les
           cycles et les 9 agents de chaque robot restent inchangés. */}
-      <OrderFlowChart symbol={symbol} info={info} livePrice={robot.livePrice} />
+      <OrderFlowChart
+        symbol={symbol}
+        info={info}
+        livePrice={robot.livePrice}
+        overlay={!estOr ? (
+          <div
+            className="dia-manuel-overlay"
+            onPointerDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            title="Prise manuelle BTC : SL/TP automatiques, risque plafonné à 3 $, confirmation obligatoire avant envoi"
+          >
+            <span className="dia-manuel-overlay-titre">🎯 {symbol} {robot.livePrice ? robot.livePrice.toFixed(2) : "--"}</span>
+            <label className="dia-manuel-overlay-confirm">
+              <input type="checkbox" checked={manualConfirm} onChange={(e) => setManualConfirm(e.target.checked)} />
+              Je confirme
+            </label>
+            <button type="button" className="dia-manuel-overlay-btn dia-manuel-overlay-buy" disabled={!manualConfirm || manualSending} onClick={() => handleManualTrade("BUY")}>
+              {manualSending ? "⏳" : "BUY"}
+            </button>
+            <button type="button" className="dia-manuel-overlay-btn dia-manuel-overlay-sell" disabled={!manualConfirm || manualSending} onClick={() => handleManualTrade("SELL")}>
+              {manualSending ? "⏳" : "SELL"}
+            </button>
+            <span className="dia-manuel-overlay-note">SL/TP auto · risque ≤ 3 $</span>
+            {manualMessage && <span className="dia-manuel-overlay-msg">{manualMessage}</span>}
+          </div>
+        ) : null}
+      />
 
       <div className="dia-grid">
         <aside className="dia-left">

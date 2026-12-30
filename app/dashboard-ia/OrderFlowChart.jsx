@@ -163,7 +163,7 @@ async function chargerOrderFlowOr(symbol, timeframe = "M5") {
   };
 }
 
-export default function OrderFlowChart({ symbol, info, livePrice }) {
+export default function OrderFlowChart({ symbol, info, livePrice, overlay = null }) {
   const estOr = symbol === "XAUUSD";
   const [data, setData] = useState(null);
   const [erreur, setErreur] = useState(null);
@@ -461,6 +461,8 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         {!estOr && tf === "D1" ? " Daily BTC : bougies journalières Binance (journée UTC)." : ""}
       </div>
 
+      <div className="dia-of-chart-wrap">
+      {overlay}
       <svg
         ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
@@ -737,6 +739,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
         ))}
         <text x={x0} y={H - 4} fill="#6f9cc4" fontSize="13">Heures de Polynésie (Pacific/Tahiti) · bougies {tf}</text>
       </svg>
+      </div>
 
       <div className="dia-of-grid">
         <div className="dia-of-sub">
