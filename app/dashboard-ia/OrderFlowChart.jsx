@@ -280,13 +280,13 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
   const enDirect = decalage === 0 && vue.prixHaut == null;
   const decalageMax = Math.max(toutes.length - nbVisible, 0);
   const pasFleche = Math.max(Math.round(nbVisible / 3), 5);
-  const W = 920, H = 720; // graphique allongé en hauteur (demande d'Ariirai, 2026-12-28)
-  const x0 = 8, x1 = 676; // zone bougies
-  const axeX = 684; // échelle de prix (chiffres à côté du graphique)
-  const profX = 764, profW = 148; // volume profile latéral
-  const yPrix0 = 14, yPrix1 = 450;
-  const yVol0 = 466, yVol1 = 536;
-  const yCvd0 = 562, yCvd1 = 672;
+  const W = 1400, H = 560; // format large type TradingView : remplit son cadre (correction 30 décembre 2026, le format portrait 920x720 se réduisait au centre d'un cadre vide)
+  const x0 = 8, x1 = 1010; // zone bougies
+  const axeX = 1020; // échelle de prix à droite
+  const profX = 1130, profW = 250; // volume profile latéral
+  const yPrix0 = 12, yPrix1 = 378;
+  const yVol0 = 390, yVol1 = 452;
+  const yCvd0 = 464, yCvd1 = 542;
 
   const haut = Math.max(...candles.map((c) => c.high));
   const bas = Math.min(...candles.map((c) => c.low));
@@ -552,7 +552,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
           <g key={`axe-${p}`}>
             <line x1={x0} x2={x1} y1={yPrix(p)} y2={yPrix(p)}
               stroke="rgba(159,195,224,0.14)" strokeWidth="1" />
-            <text x={axeX} y={yPrix(p) + 4} fill="#cfe8ff" fontSize="12" fontWeight="600">
+            <text x={axeX} y={yPrix(p) + 4} fill="#cfe8ff" fontSize="15" fontWeight="600">
               {fmtAxe(p, estOr, pasAxe)}
             </text>
           </g>
@@ -572,10 +572,10 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
           stroke="rgba(94,231,255,0.65)" strokeWidth="1.2" strokeDasharray="2 5" />
         <line x1={x0} x2={x1} y1={yPrix(liqBas)} y2={yPrix(liqBas)}
           stroke="rgba(94,231,255,0.65)" strokeWidth="1.2" strokeDasharray="2 5" />
-        <text x={x0 + 4} y={yPrix(liqHaut) - 4} fill="#5ee7ff" fontSize="10" fontWeight="700">
+        <text x={x0 + 4} y={yPrix(liqHaut) - 4} fill="#5ee7ff" fontSize="13" fontWeight="700">
           Liquidité haut {fmtAxe(liqHaut, estOr, pasAxe)}
         </text>
-        <text x={x0 + 4} y={yPrix(liqBas) + 13} fill="#5ee7ff" fontSize="10" fontWeight="700">
+        <text x={x0 + 4} y={yPrix(liqBas) + 13} fill="#5ee7ff" fontSize="13" fontWeight="700">
           Liquidité bas {fmtAxe(liqBas, estOr, pasAxe)}
         </text>
         {/* Zones H1 FVG/order block du robot (Or, affichage
@@ -600,7 +600,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
                   stroke={couleur} strokeWidth="1.2" strokeDasharray="5 4" opacity="0.9" />
               )}
               <text x={x1 - 4} y={Math.min(Math.max(yPrix(milieuZone) - 3, yPrix0 + 10), yPrix1 - 3)}
-                textAnchor="end" fill={couleur} fontSize="10" fontWeight="800">
+                textAnchor="end" fill={couleur} fontSize="13" fontWeight="800">
                 {z.type === "OB" ? "Order block" : "FVG"} H1 {z.sens}
                 {z.type === "FVG" ? ` · 50 % ${fmtAxe(milieuZone, estOr, pasAxe)}` : ""}
                 {z.mitigee ? " · mitigée" : ""}
@@ -614,7 +614,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
             <line x1={x0} x2={x1} y1={yPrix(l.prix)} y2={yPrix(l.prix)}
               stroke={l.couleur} strokeWidth="1.6" strokeDasharray="10 5" opacity="0.9" />
             <text x={x0 + 150} y={yPrix(l.prix) - 4} fill={l.couleur}
-              fontSize="11" fontWeight="800">
+              fontSize="14" fontWeight="800">
               {l.label} {fmtAxe(l.prix, estOr, pasAxe)}
             </text>
           </g>
@@ -643,7 +643,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
             <line x1={x0} x2={x1} y1={yPrix(l.prix)} y2={yPrix(l.prix)}
               stroke={l.couleur} strokeWidth="2" strokeDasharray={l.tirets || undefined} opacity="0.95" />
             <text x={x0 + 330} y={yPrix(l.prix) - 4} fill={l.couleur}
-              fontSize="11" fontWeight="800">
+              fontSize="14" fontWeight="800">
               {l.label} {fmtAxe(l.prix, estOr, pasAxe)}
             </text>
           </g>
@@ -654,7 +654,7 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
             <line x1={x0} x2={x1} y1={yPrix(prixActuel)} y2={yPrix(prixActuel)}
               stroke="#22ff88" strokeWidth="1" strokeDasharray="3 4" opacity="0.7" />
             <rect x={axeX - 3} y={yActuel - 10} width={profX - axeX - 2} height="20" rx="4" fill="#0a5c36" />
-            <text x={axeX + 1} y={yActuel + 4} fill="#ffffff" fontSize="12" fontWeight="800">
+            <text x={axeX + 1} y={yActuel + 4} fill="#ffffff" fontSize="15" fontWeight="800">
               {fmtAxe(prixActuel, estOr, pasAxe)}
             </text>
           </g>
@@ -672,11 +672,11 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
               <circle cx={cx} cy={cy} r={r} fill={couleur} fillOpacity="0.45"
                 stroke={couleur} strokeWidth="2.2" />
               <text x={cx} y={cy + 4} textAnchor="middle" fill="#ffffff"
-                fontSize="11" fontWeight="800">
+                fontSize="14" fontWeight="800">
                 {a.type === "haut" ? "AH" : "AB"}
               </text>
               <text x={cx} y={a.type === "haut" ? cy - r - 3 : cy + r + 12}
-                textAnchor="middle" fill={couleur} fontSize="10" fontWeight="700">
+                textAnchor="middle" fill={couleur} fontSize="13" fontWeight="700">
                 {a.type === "haut" ? "Absorption haut" : "Absorption bas"}
               </text>
             </g>
@@ -696,11 +696,11 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
               <circle cx={cx} cy={cy} r={r} fill="#ffd166" fillOpacity="0.5"
                 stroke="#ffd166" strokeWidth="2.4" />
               <text x={cx} y={cy + 4} textAnchor="middle" fill="#1a1200"
-                fontSize="11" fontWeight="800">
+                fontSize="14" fontWeight="800">
                 {s.type === "haut" ? "SH" : "SB"}
               </text>
               <text x={cx} y={s.type === "haut" ? cy - r - 4 : cy + r + 13}
-                textAnchor="middle" fill="#ffd166" fontSize="11" fontWeight="800">
+                textAnchor="middle" fill="#ffd166" fontSize="14" fontWeight="800">
                 {s.type === "haut" ? "Sweep haut" : "Sweep bas"}
               </text>
             </g>
@@ -714,9 +714,9 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
               width={(l.volume / profMax) * profW} height="6"
               fill={l.prix === data.poc ? "#f59e0b" : "rgba(94,231,255,0.55)"} />
           ))}
-        <text x={profX} y={yPrix0 + 4} fill="#9fc3e0" fontSize="11">Volume Profile</text>
-        <text x={x0} y={yVol0 - 4} fill="#9fc3e0" fontSize="11">Volume {tf}</text>
-        <text x={x0} y={yCvd0 - 6} fill="#9fc3e0" fontSize="11">
+        <text x={profX} y={yPrix0 + 4} fill="#9fc3e0" fontSize="14">Volume Profile</text>
+        <text x={x0} y={yVol0 - 4} fill="#9fc3e0" fontSize="14">Volume {tf}</text>
+        <text x={x0} y={yCvd0 - 6} fill="#9fc3e0" fontSize="14">
           CVD {estOr ? "estimé — XM" : "réel — Binance"}
         </text>
         <polyline
@@ -724,11 +724,11 @@ export default function OrderFlowChart({ symbol, info, livePrice }) {
           fill="none" stroke="#22ff88" strokeWidth="2"
         />
         {candles.map((c, i) => ({ c, i })).filter(({ i }) => i % Math.max(Math.ceil(nbVisible / 5), 1) === 0).map(({ c, i }) => (
-          <text key={c.time || i} x={x0 + i * pasX} y={H - 18} fill="#6f9cc4" fontSize="11">
+          <text key={c.time || i} x={x0 + i * pasX} y={H - 18} fill="#6f9cc4" fontSize="14">
             {fmtHeure(c.time)}
           </text>
         ))}
-        <text x={x0} y={H - 4} fill="#6f9cc4" fontSize="10">Heures de Polynésie (Pacific/Tahiti) · bougies {tf}</text>
+        <text x={x0} y={H - 4} fill="#6f9cc4" fontSize="13">Heures de Polynésie (Pacific/Tahiti) · bougies {tf}</text>
       </svg>
 
       <div className="dia-of-grid">

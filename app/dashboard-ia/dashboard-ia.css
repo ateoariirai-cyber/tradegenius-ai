@@ -635,3 +635,12 @@ input[type="number"] { border-radius: 999px !important; }
   .dia-of-panel, .dia-agents-panel { margin-bottom: 8px; }
   .dia-of-svg { height: clamp(240px, 38vh, 380px); }
 }
+
+/* Correction graphique + têtes agents (30 décembre 2026) :
+   graphique large qui remplit son cadre, temps réel 10 s,
+   avatars humanoïdes grands en capsules de verre. */
+.dia-of-svg { width: 100%; height: auto; aspect-ratio: 1400 / 560; }
+.dia-root:fullscreen .dia-of-svg { height: auto; max-height: calc(100vh - 300px); }
+.dia-agent-avatar { width: 68px; height: 68px; }
+.dia-agent-capsule { background: linear-gradient(160deg, rgba(14,60,110,.55), rgba(2,10,30,.85)); box-shadow: inset 0 1px 0 rgba(165,243,252,.25), 0 0 18px rgba(34,211,238,.12); }
+@media (max-width: 1099px) { .dia-of-svg { height: auto; } .dia-agent-avatar { width: 60px; height: 60px; } }

@@ -75,6 +75,15 @@ export default function AgentAvatar({ index = 0, status = "idle", label = "" }) 
             <path d="M28 40 C29 24 38 16 50 16 C62 16 71 24 72 40 C67 28 60 23 50 23 C40 23 33 28 28 40 Z" fill={fonce} />
           </>
         )}
+        {/* visage détaillé : pommettes, nez, lèvres, emblème */}
+        <ellipse cx="38" cy="52" rx="5" ry="3" fill={clair} opacity="0.35" />
+        <ellipse cx="62" cy="52" rx="5" ry="3" fill={clair} opacity="0.35" />
+        <path d="M50 44 L48 52 C49 54 51 54 52 52" fill="none" stroke={clair} strokeWidth="1.3" opacity="0.7" />
+        <ellipse cx="50" cy="59" rx="4.5" ry="1.8" fill={accent} opacity="0.85" />
+        <path d="M36 34 C42 30 46 30 47 33 M53 33 C54 30 58 30 64 34" fill="none" stroke={clair} strokeWidth="1.8" strokeLinecap="round" />
+        <circle cx="50" cy="92" r="5" fill="none" stroke={accent} strokeWidth="1.8" />
+        <circle cx="50" cy="92" r="2" fill={accent} />
+        <path d="M40 70 C45 74 55 74 60 70" fill="none" stroke={accent} strokeWidth="1.6" opacity="0.8" />
         {/* oreillettes */}
         <circle cx="28" cy="44" r="5" fill={fonce} stroke={clair} strokeWidth="1.4" />
         <circle cx="72" cy="44" r="5" fill={fonce} stroke={clair} strokeWidth="1.4" />
