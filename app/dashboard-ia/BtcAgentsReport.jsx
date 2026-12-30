@@ -14,8 +14,8 @@ const AGENTS_BTC = [
   { id: "btc_news", step: "1️⃣", name: "News BTC", role: "Annonces USD" },
   { id: "btc_regime", step: "2️⃣", name: "Régime H4", role: "Hausse / baisse / neutre" },
   { id: "btc_niveau", step: "3️⃣", name: "Niveau / Consolidation", role: "Support / résistance H1" },
-  { id: "btc_volume", step: "4️⃣", name: "Volume Cassure", role: "Cassure confirmée" },
-  { id: "btc_retest", step: "5️⃣", name: "Retest M15", role: "BUY / SELL / NO_TRADE" },
+  { id: "btc_volume", step: "4️⃣", name: "Volume Cassure", role: "Cassure + delta Binance réel" },
+  { id: "btc_retest", step: "5️⃣", name: "Retest M15", role: "Retest + petit trade M15" },
   { id: "btc_validation", step: "6️⃣", name: "Validation Finale BTC", role: "Entrée, SL, TP, ratio" },
   { id: "btc_trailing", step: "7️⃣", name: "Trailing BTC", role: "Break-even + trailing (PC)" },
 ];
@@ -48,6 +48,7 @@ export default function BtcAgentsReport() {
                 </div>
               </div>
               <div className="dia-agent-rapport">{r?.report || "Aucun rapport — lance le cycle BTC."}</div>
+              <div className="dia-agent-heure">{r?.cree_le ? new Date(r.cree_le).toLocaleString("fr-FR", { timeZone: "Pacific/Tahiti" }) : "—"}</div>
             </article>
           );
         })}

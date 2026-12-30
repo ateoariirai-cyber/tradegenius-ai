@@ -31,7 +31,7 @@ import React, {
 import { supabase } from "../../lib/supabase";
 import { fetchMarketPrice, fetchHistoricalData } from "../../lib/data-engine";
 import { calculateAllIndicators } from "../../lib/indicators-engine";
-import { evaluateBtcTrend } from "../../lib/btc-trend-strategy";
+import { evaluateBtcTrend, evaluateBtcPetitTrade } from "../../lib/btc-trend-strategy";
 import { fetchXauPrice, fetchXauHistorical } from "../../lib/xau-data";
 import { confirmationRetournementDailyOr, evaluateAmdGold, evaluateIctGoldPetitTrade, niveauxPdhPdl, tendanceDailyOr } from "../../lib/amd-strategy";
 import { analyserOrderFlowProfile, fluxConfirmeSignal, confirmationOrderFlowRenforcee } from "../../lib/orderflow-profile";
@@ -1246,11 +1246,38 @@ export function RobotsProvider({ children }) {
       ]);
 
       // Stratégie BTC propre : Tendance H4, Cassure H1, Retest M15.
-      // L'AMD reste réservée à l'Or.
+      // L'AMD/ICT reste réservée à l'Or, jamais sur le BTC.
+      // Priorité absolue à la principale (30 décembre 2026,
+      // Ariirai) : grande occasion validée = entrée directe via
+      // la chaîne existante. Les petits trades BTC, très prudents
+      // en contre-tendance, ne prennent le relais que si la
+      // principale n'a pas de signal ; ils ne la bloquent ni ne
+      // la retardent jamais. Une position par symbole inchangée
+      // (exécuteur PC).
       let btcInfo = evaluateBtcTrend({
         candles4h, candles1h, candlesM15, candlesM5,
         price: priceData.price,
       });
+      const petitBtc = evaluateBtcPetitTrade({
+        candles4h, candlesM15, price: priceData.price,
+      });
+      const principaleValidee = btcInfo.signal === "BUY" || btcInfo.signal === "SELL";
+      if (!principaleValidee && (petitBtc.signal === "BUY" || petitBtc.signal === "SELL")) {
+        btcInfo = {
+          ...petitBtc,
+          niveau: btcInfo.niveau ?? null,
+          touches: btcInfo.touches ?? null,
+          reason: `${petitBtc.reason} | Principale en attente : ${btcInfo.reason}`,
+        };
+      } else if (!principaleValidee) {
+        btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${petitBtc.reason}` };
+      } else {
+        btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | Grande occasion principale validée : entrée directe prioritaire, petit trade BTC en attente ce cycle.` };
+      }
+      const strategieBtcNom = btcInfo.btcPetitTrade && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
+        ? "BTC PETIT TRADE"
+        : "BTC TENDANCE CASSURE RETEST";
+      const seuilBaseBtc = btcInfo.btcPetitTrade && btcInfo.contreTendance ? 85 : 70;
 
       // Validation finale BTC (agent BTC séparé, pas le Sniper Or).
       const validationBtc = validationSniper(btcInfo, priceData.price);
@@ -1279,19 +1306,19 @@ export function RobotsProvider({ children }) {
       let texteCorrectionBtc = "";
       if (btcInfo.signal === "BUY" || btcInfo.signal === "SELL") {
         const penaliteBtc = penalitePourSignal(signauxRef.current.BTCUSD, {
-          symbol: "BTCUSD", strategy: "BTC TENDANCE CASSURE RETEST", sens: btcInfo.signal,
+          symbol: "BTCUSD", strategy: strategieBtcNom, sens: btcInfo.signal,
         });
         if (penaliteBtc) {
           texteCorrectionBtc = textePenalite(penaliteBtc);
-          if (btcInfo.score == null || btcInfo.score < 70 + penaliteBtc.points) {
+          if (btcInfo.score == null || btcInfo.score < seuilBaseBtc + penaliteBtc.points) {
             btcInfo = {
               ...btcInfo,
               signal: "NO_TRADE",
               entry: null, sl: null, tp: null,
-              reason: `Signal bloqué par l'${texteCorrectionBtc} : score ${btcInfo.score == null ? "inconnu" : `${btcInfo.score}/100`} sous le seuil relevé ${70 + penaliteBtc.points}/100 (base 70/100). Le robot corrige son erreur : même motif, exigence plus haute.`,
+              reason: `Signal bloqué par l'${texteCorrectionBtc} : score ${btcInfo.score == null ? "inconnu" : `${btcInfo.score}/100`} sous le seuil relevé ${seuilBaseBtc + penaliteBtc.points}/100 (base ${seuilBaseBtc}/100). Le robot corrige son erreur : même motif, exigence plus haute.`,
             };
           } else {
-            btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${texteCorrectionBtc} : seuil relevé ${70 + penaliteBtc.points}/100 franchi par le score ${btcInfo.score}/100.` };
+            btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${texteCorrectionBtc} : seuil relevé ${seuilBaseBtc + penaliteBtc.points}/100 franchi par le score ${btcInfo.score}/100.` };
           }
         }
       }
@@ -1323,15 +1350,26 @@ export function RobotsProvider({ children }) {
       const texteRetestBtc = btcInfo.niveau
         ? `Retest M15 : prix ${priceData.price.toFixed(0)}, niveau ${Number(btcInfo.niveau).toFixed(0)}, distance ${distanceNiveauBtc.toFixed(0)} (${(distanceNiveauBtc / priceData.price * 100).toFixed(2)} %) ; touche du niveau sur les 16 dernières M15 : ${toucheRetestBtc ? "oui" : "non"} ; dernière M15${heureTahiti(derniereM15Btc?.time) ? ` (${heureTahiti(derniereM15Btc.time)} Polynésie)` : ""} ${derniereM15Btc.close >= derniereM15Btc.open ? "verte" : "rouge"}, rejet dans le sens ${sensBtc || "--"} : ${rejetM15Btc ? "oui" : "non"}. Stratégie : ${btcInfo.reason} Observation seulement : décision inchangée.`
         : `Retest M15 : pas de niveau H1 net ce cycle, aucun retest à suivre (prix ${priceData.price.toFixed(0)}). Stratégie : ${btcInfo.reason} Observation seulement : décision inchangée.`;
+      // Agents BTC opérationnels (30 décembre 2026, Ariirai) :
+      // chaque agent rapporte sa vraie lecture du cycle, avec
+      // l'heure du rapport affichée sur sa capsule ; aucun
+      // rapport décoratif. Le petit trade est dit par les agents
+      // concernés, étiqueté exceptionnel seulement si tout passe.
+      const rappelPetitBtc = principaleValidee
+        ? " Grande occasion principale prioritaire ce cycle : petit trade BTC en attente, sans bloquer ni retarder la principale."
+        : ` ${petitBtc.textePetit}`;
+      const deltaM15Btc = petitBtc.petit && petitBtc.petit.delta4 != null
+        ? ` Order flow Binance réel (taker-buy, pas estimé) : delta M15 1 h ${petitBtc.petit.delta4.toFixed(1)}, CVD 3 h ${petitBtc.petit.delta12.toFixed(1)}, dans le sens du candidat ${petitBtc.petit.sens} : ${petitBtc.petit.fluxDansSens ? "oui" : "non"}.`
+        : " Order flow Binance réel : delta taker-buy M15 absent ce cycle, dit honnêtement.";
       ecrireRapportsBtc({
-        risk: { status: risque.approved ? "ok" : "veto", report: texteCorrectionBtc ? `${risque.reason} | ${texteCorrectionBtc}` : risque.reason },
-        data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}${heureTahiti(candlesM5[candlesM5.length - 1]?.time) ? `, dernière M5 ${heureTahiti(candlesM5[candlesM5.length - 1].time)} Polynésie` : ""}, prix ${priceData.price.toFixed(0)}` },
-        news: { status: newsBtc.blocked ? "veto" : newsBtc.calendarConnected ? "ok" : "idle", report: newsBtc.reason },
-        regime: { status: btcInfo.regime && btcInfo.regime !== "NEUTRE" ? "ok" : "idle", report: `Régime H4 ${btcInfo.regime ? btcInfo.regime.toLowerCase() : "--"} : ${btcInfo.regime === "HAUSSIER" ? "achats seulement" : btcInfo.regime === "BAISSIER" ? "ventes seulement" : "pas de tendance, pas de trade"}.` },
-        niveau: { status: btcInfo.niveau ? "ok" : "idle", report: btcInfo.niveau ? `Niveau H1 ${Number(btcInfo.niveau).toFixed(0)} touché ${btcInfo.touches || "--"} fois.` : "En attente d'une consolidation contre un niveau net." },
-        volume: { status: ratioVolBtc != null && ratioVolBtc > 1.5 && cassureVueBtc ? "ok" : "idle", report: texteVolumeBtc },
-        retest: { status: toucheRetestBtc && rejetM15Btc ? "ok" : "idle", report: texteRetestBtc },
-        validation: { status: validationBtc.ok && btcInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: validationBtc.report },
+        risk: { status: risque.approved ? "ok" : "veto", report: `${texteCorrectionBtc ? `${risque.reason} | ${texteCorrectionBtc}` : risque.reason} Risque plafonné à 3 USD par trade, une position par symbole, arrêt après 2 pertes : principale et petit trade BTC sous les mêmes protections, manuel jamais bloqué.` },
+        data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}${heureTahiti(candlesM5[candlesM5.length - 1]?.time) ? `, dernière M5 ${heureTahiti(candlesM5[candlesM5.length - 1].time)} Polynésie` : ""}, prix ${priceData.price.toFixed(0)}.${deltaM15Btc}` },
+        news: { status: newsBtc.blocked ? "veto" : newsBtc.calendarConnected ? "ok" : "idle", report: `${newsBtc.reason} Aucun trade BTC, principale ou petit trade, pendant une annonce USD à fort impact.` },
+        regime: { status: btcInfo.regime && btcInfo.regime !== "NEUTRE" ? "ok" : "idle", report: `Régime H4 ${btcInfo.regime ? btcInfo.regime.toLowerCase() : "--"} : sens principal ${btcInfo.regime === "HAUSSIER" ? "BUY" : btcInfo.regime === "BAISSIER" ? "SELL" : "aucun (neutre, pas de trade)"}. Stratégie principale tendance/cassure/retest prioritaire ; petit trade contre-tendance seulement exceptionnel et très prudent (score >= 85/100, toutes conditions).${rappelPetitBtc}` },
+        niveau: { status: btcInfo.niveau || petitBtc.petit?.sweep || petitBtc.petit?.fvg ? "ok" : "idle", report: `${btcInfo.niveau ? `Niveau H1 ${Number(btcInfo.niveau).toFixed(0)} touché ${btcInfo.touches || "--"} fois.` : "En attente d'une consolidation contre un niveau net."}${petitBtc.petit?.sweep ? ` Sweep M15 petit trade : niveau ${petitBtc.petit.sweep.niveau.toFixed(0)}, extrême ${petitBtc.petit.sweep.extreme.toFixed(0)}, retour confirmé.` : " Aucun sweep M15 propre pour un petit trade ce cycle."}${petitBtc.petit?.fvg ? ` FVG M15 ${petitBtc.petit.fvg.bas.toFixed(0)}-${petitBtc.petit.fvg.haut.toFixed(0)}, 50 % à ${petitBtc.petit.fvg.milieu.toFixed(0)}, rejet confirmé.` : " Aucun FVG M15 aux 50 % rejeté ce cycle."}` },
+        volume: { status: (ratioVolBtc != null && ratioVolBtc > 1.5 && cassureVueBtc) || petitBtc.petit?.fluxDansSens ? "ok" : "idle", report: `${texteVolumeBtc}${deltaM15Btc}` },
+        retest: { status: (toucheRetestBtc && rejetM15Btc) || petitBtc.signal === "BUY" || petitBtc.signal === "SELL" ? "ok" : "idle", report: `${texteRetestBtc}${rappelPetitBtc}` },
+        validation: { status: validationBtc.ok && btcInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${validationBtc.report}${btcInfo.signal === "BUY" || btcInfo.signal === "SELL" ? ` Signal ${strategieBtcNom} ${btcInfo.signal} score ${btcInfo.score}/100 (seuil de base ${seuilBaseBtc}/100) envoyé à la chaîne démo existante si aucun veto.` : ` Aucun signal BTC à envoyer ce cycle.${rappelPetitBtc}`}` },
         trailing: rapportTrailing(signauxRef.current.BTCUSD, priceData.price, 0),
       });
 
@@ -1355,14 +1393,14 @@ export function RobotsProvider({ children }) {
         cycle: {
           action: btcInfo.signal,
           signal: btcInfo.signal,
-          logs: [`[BTC Tendance] : ${btcInfo.signal} — ${btcInfo.reason}`],
+          logs: [`[${strategieBtcNom}] : ${btcInfo.signal} — ${btcInfo.reason}`],
         },
       });
 
 
       if (!veto && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
         await envoyerSignalValide({
-          source: "BTC TENDANCE CASSURE RETEST",
+          source: strategieBtcNom,
           symbol: "BTCUSD",
           signal: btcInfo.signal,
           price: btcInfo.entry ?? priceData.price,
