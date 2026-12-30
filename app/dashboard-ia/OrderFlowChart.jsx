@@ -15,6 +15,7 @@ import { supabase } from "../../lib/supabase";
 import { analyserOrderFlowProfile, detecterAbsorptions, detecterSweeps } from "../../lib/orderflow-profile";
 import { chargerOrderFlowBtc } from "../../lib/btc-orderflow";
 import { chargerProxyOr } from "../../lib/paxg-proxy";
+import { PARAMETRES_VOLUME_PROFILE } from "../../lib/volume-profile-parametres";
 
 const fmtHeure = (ms) =>
   ms
@@ -153,6 +154,9 @@ async function chargerOrderFlowOr(symbol, timeframe = "M5") {
     poc: fluxRecent.poc,
     vaHigh: fluxRecent.vaHigh,
     vaLow: fluxRecent.vaLow,
+    parametresVolumeProfile: fluxRecent.parametresVolumeProfile,
+    texteVolumeProfile: fluxRecent.texteVolumeProfile,
+    deltaRecent: fluxRecent.deltaRecent,
     footprint: flux.footprintEstime,
     bigTrades: null, // XM ne donne pas les trades : rien d'inventé
     proxy, // vrais trades PAXG Binance, étiquetés proxy/confirmation
@@ -327,6 +331,29 @@ export default function OrderFlowChart({ symbol, info, livePrice, overlay = null
   const yCvd = (v) =>
     yCvd1 - ((v - cvdMin) / Math.max(cvdMax - cvdMin, 1e-9)) * (yCvd1 - yCvd0);
   const profMax = Math.max(...data.profile.map((l) => l.volume), 1e-9);
+  // Paramètres Volume Profile d'Ariirai (30 décembre 2026) :
+  // largeur limitée à 30 % de la boîte du graphique, sans dépasser
+  // la colonne existante pour ne pas casser la petite barre
+  // manuelle BUY/SELL en bas à droite ; placement à gauche de la
+  // colonne ; aucune valeur numérique sur les barres ; pas de
+  // Developing POC/VA. Row Size 1000 non copié tel quel : les
+  // lignes affichées sont plafonnées et agrégées si besoin.
+  const profLargeurMax = Math.min(profW, (x1 - x0) * PARAMETRES_VOLUME_PROFILE.widthPctOfBox / 100);
+  const profilVisible = data.profile.filter((l) => l.prix >= basAffiche && l.prix <= hautAffiche);
+  const groupeProfil = Math.max(1, Math.ceil(profilVisible.length / PARAMETRES_VOLUME_PROFILE.maxLignesAffichees));
+  const profilAffiche = [];
+  for (let i = 0; i < profilVisible.length; i += groupeProfil) {
+    const lignes = profilVisible.slice(i, i + groupeProfil);
+    profilAffiche.push({
+      prix: lignes[0].prix,
+      volume: lignes.reduce((a, l) => a + (Number(l.volume) || 0), 0),
+      buy: lignes.reduce((a, l) => a + (Number(l.buy) || 0), 0),
+      sell: lignes.reduce((a, l) => a + (Number(l.sell) || 0), 0),
+      poc: lignes.some((l) => l.prix === data.poc),
+    });
+  }
+  const profMaxAffiche = Math.max(...profilAffiche.map((l) => l.volume), 1e-9);
+  const hauteurLigneProfil = Math.max(2, Math.min(6, (yPrix1 - yPrix0) / Math.max(profilAffiche.length, 1)));
   const derniere = candles[candles.length - 1];
   const footprint = data.footprint?.[data.footprint.length - 1];
   const decimalesFlux = estOr ? 0 : 3;
@@ -409,7 +436,7 @@ export default function OrderFlowChart({ symbol, info, livePrice, overlay = null
         <div className="dia-of-card">
           <span>Volume Profile ({etiquette})</span>
           <strong>{fmtPrix(data.poc)}</strong>
-          <small>POC · Value Area {fmtPrix(data.vaLow)} → {fmtPrix(data.vaHigh)}</small>
+          <small>POC jaune · Value Area 70 % VAL rouge {fmtPrix(data.vaLow)} → VAH bleue {fmtPrix(data.vaHigh)} · delta {estOr ? "estimé — XM" : "Binance réel"}</small>
         </div>
         <div className="dia-of-card">
           <span>Source</span>
@@ -449,7 +476,7 @@ export default function OrderFlowChart({ symbol, info, livePrice, overlay = null
         absorption du haut (achats absorbés), en dessous = absorption du bas (ventes absorbées), taille = intensité.
         🟡 Bulles jaunes SH/SB = sweep de liquidité : la mèche a dépassé le plus haut/bas des 20 bougies précédentes
         puis le prix est revenu dans le range (SH au-dessus, SB en dessous).
-        Lignes pointillées cyan = liquidité (plus haut / plus bas récents), orange = POC.
+        Lignes pointillées cyan = liquidité (plus haut / plus bas récents). Volume Profile delta : POC jaune, VAH bleue, VAL rouge, seulement dans la colonne du profil, niveaux non étendus à droite sur les bougies, pas de Developing POC/VA, aucune valeur sur les barres ; barres bleues hors Value Area, grises dans la Value Area 70 %, largeur limitée à 30 % de la boîte sans casser la prise manuelle.
         {estOr
           ? "Pour l'Or, ces mêmes bulles servent de confirmation renforcée des signaux AMD/ICT (estimé — XM), jamais de déclencheur seul. Lignes PDH (rose), 50 % daily (jaune) et PDL (verte) = bougie daily de la veille ; bandes translucides = zones H1 FVG/order block les plus proches du robot (ligne pointillée = 50 % du FVG), affichées seulement si elles sont dans la fenêtre visible, sur tous les timeframes."
           : "Affichage seulement, pas un signal de trade."}
@@ -567,15 +594,29 @@ export default function OrderFlowChart({ symbol, info, livePrice, overlay = null
           </g>
         ))}
         <line x1={x1 + 2} x2={x1 + 2} y1={yPrix0} y2={yPrix1} stroke="rgba(159,195,224,0.35)" strokeWidth="1" />
+        {/* Value Area 70 % seulement dans la colonne du profil :
+            niveaux POC/VAH/VAL non étendus à droite sur les bougies,
+            pas de Developing POC/VA (paramètres d'Ariirai). */}
         {data.vaHigh != null && data.vaLow != null && (
-          <rect x={x0} y={yPrix(data.vaHigh)} width={x1 - x0}
+          <rect x={profX} y={yPrix(data.vaHigh)} width={profW}
             height={Math.max(yPrix(data.vaLow) - yPrix(data.vaHigh), 1)}
-            fill="rgba(56,130,246,0.10)" />
+            fill="rgba(107,114,128,0.16)" />
         )}
-        {data.poc != null && (
-          <line x1={x0} x2={x1} y1={yPrix(data.poc)} y2={yPrix(data.poc)}
-            stroke="#f59e0b" strokeWidth="1.4" strokeDasharray="6 4" />
-        )}
+        {[
+          { label: "VAH", prix: data.vaHigh, couleur: PARAMETRES_VOLUME_PROFILE.couleurs.vah },
+          { label: "POC", prix: data.poc, couleur: PARAMETRES_VOLUME_PROFILE.couleurs.poc },
+          { label: "VAL", prix: data.vaLow, couleur: PARAMETRES_VOLUME_PROFILE.couleurs.val },
+        ].filter((l) => l.prix != null && l.prix >= basAffiche && l.prix <= hautAffiche).map((l) => (
+          <g key={`vp-${l.label}`}>
+            <line x1={profX} x2={profX + profW} y1={yPrix(l.prix)} y2={yPrix(l.prix)}
+              stroke={l.couleur} strokeWidth="1.6" />
+            <text x={profX + profW - 2} y={yPrix(l.prix) - 4} textAnchor="end"
+              fill={l.couleur} fontSize="13" fontWeight="800"
+              stroke="#020d1f" strokeWidth="3" paintOrder="stroke">
+              {l.label}
+            </text>
+          </g>
+        ))}
         {/* Liquidité : plus haut / plus bas récents de la fenêtre */}
         <line x1={x0} x2={x1} y1={yPrix(liqHaut)} y2={yPrix(liqHaut)}
           stroke="rgba(94,231,255,0.65)" strokeWidth="1.2" strokeDasharray="2 5" />
@@ -716,15 +757,30 @@ export default function OrderFlowChart({ symbol, info, livePrice, overlay = null
             </g>
           );
         })}
-        {/* Volume Profile latéral, aligné sur l'échelle de prix */}
-        {data.profile
-          .filter((l) => l.prix >= basAffiche && l.prix <= hautAffiche)
-          .map((l) => (
-            <rect key={l.prix} x={profX} y={yPrix(l.prix) - 3}
-              width={(l.volume / profMax) * profW} height="6"
-              fill={l.prix === data.poc ? "#f59e0b" : "rgba(94,231,255,0.55)"} />
-          ))}
-        <text x={profX} y={yPrix0 + 4} fill="#9fc3e0" fontSize="14">Volume Profile</text>
+        {/* Volume Profile delta latéral, placement à gauche de sa
+            colonne, aligné sur l'échelle de prix. Chaque barre est
+            partagée buy/sell : bleue hors Value Area, grise dans la
+            Value Area 70 %, jaune au POC. Aucune valeur numérique. */}
+        {profilAffiche.map((l) => {
+          const largeurTotale = (l.volume / profMaxAffiche) * profLargeurMax;
+          const partBuy = l.volume > 0 ? Math.max(0, Math.min(1, l.buy / l.volume)) : 0.5;
+          const largeurBuy = largeurTotale * partBuy;
+          const dansVa = data.vaLow != null && data.vaHigh != null && l.prix >= data.vaLow && l.prix <= data.vaHigh;
+          const couleurBuy = l.poc ? PARAMETRES_VOLUME_PROFILE.couleurs.poc
+            : dansVa ? PARAMETRES_VOLUME_PROFILE.couleurs.valueAreaUp
+              : PARAMETRES_VOLUME_PROFILE.couleurs.upVolume;
+          const couleurSell = l.poc ? "#b45309"
+            : dansVa ? PARAMETRES_VOLUME_PROFILE.couleurs.valueAreaDown
+              : PARAMETRES_VOLUME_PROFILE.couleurs.downVolume;
+          const y = yPrix(l.prix) - hauteurLigneProfil / 2;
+          return (
+            <g key={l.prix}>
+              <rect x={profX} y={y} width={largeurBuy} height={hauteurLigneProfil} fill={couleurBuy} opacity="0.9" />
+              <rect x={profX + largeurBuy} y={y} width={Math.max(largeurTotale - largeurBuy, 0)} height={hauteurLigneProfil} fill={couleurSell} opacity="0.9" />
+            </g>
+          );
+        })}
+        <text x={profX} y={yPrix0 + 4} fill="#9fc3e0" fontSize="14">Volume Profile delta · VA 70 %</text>
         <text x={x0} y={yVol0 - 4} fill="#9fc3e0" fontSize="14">Volume {tf}</text>
         <text x={x0} y={yCvd0 - 6} fill="#9fc3e0" fontSize="14">
           CVD {estOr ? "estimé — XM" : "réel — Binance"}

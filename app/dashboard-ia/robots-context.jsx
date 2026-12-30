@@ -42,6 +42,7 @@ import { penalitePourSignal, textePenalite } from "../../lib/auto-correction";
 import { detectLiquiditySweep } from "../../lib/liquidity-hunter";
 import { analyzeVolumeSniper } from "../../lib/volume-intelligence-agent";
 import { analyzeMultiTimeframe } from "../../lib/multi-timeframe-analyzer";
+import { calculerVolumeProfileDeltaBtc } from "../../lib/volume-profile-parametres";
 
 export const ROBOT_OR = "XAUUSD";
 export const ROBOT_BTC = "BTCUSD";
@@ -1423,6 +1424,15 @@ export function RobotsProvider({ children }) {
       // score max de la stratégie). Jamais un déclencheur seul :
       // sans signal AMD/ICT, rien ne part. Flux Or estimé — XM.
       const flux = analyserOrderFlowProfile(candlesM5);
+      // Paramètres Volume Profile d'Ariirai (30 décembre 2026) :
+      // les agents Or lisent le même delta estimé — XM, la Value
+      // Area 70 %, le POC jaune, la VAH bleue et la VAL rouge.
+      // Confirmation/encadrement seulement : aucun score ni seuil
+      // ne change ici, le renfort POC existant reste inchangé.
+      goldInfo = {
+        ...goldInfo,
+        reason: `${goldInfo.reason} | ${flux.ok ? flux.texteVolumeProfile : `Volume Profile delta (estimé — XM) : ${flux.raison} ; confirmation seulement, jamais déclencheur seul`}`,
+      };
       if (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") {
         const confirmation = fluxConfirmeSignal(flux, goldInfo.signal);
         if (!confirmation.confirme) {
@@ -1562,9 +1572,9 @@ export function RobotsProvider({ children }) {
           { nom: "Data Engine", sens: dataOr.sens, preuve: `données XM ${priceData.status}, ${dataOr.preuve}` },
           { nom: "News Intelligence", sens: news.calendarConnected ? sensSignalOr : null, preuve: `contrôle calendrier réel (ne devine pas la direction) : ${news.reason}` },
           { nom: "Liquidity Hunter", sens: sweepHunter.signal || null, preuve: sweepHunter.signal ? `sweep réel niveau ${sweepHunter.level.toFixed(2)}, il y a ${sweepHunter.age} bougie(s), retour ${sweepHunter.reclaimConfirmed ? "confirmé" : "non confirmé"}` : sweepHunter.reason },
-          { nom: "Volume Sniper", sens: volumeSniperOr.sniperSignal || sensDepuisBiais(flux.sens), preuve: volumeSniperOr.sniperSignal ? `absorption M15 réelle : ${volumeSniperOr.sniperReason}` : `pas d'absorption sniper, flux volume estimé — XM ${flux.sens || "illisible"} (biais ${flux.biais ?? "--"}/100)` },
+          { nom: "Volume Sniper", sens: volumeSniperOr.sniperSignal || sensDepuisBiais(flux.sens), preuve: `${volumeSniperOr.sniperSignal ? `absorption M15 réelle : ${volumeSniperOr.sniperReason}` : `pas d'absorption sniper, flux volume estimé — XM ${flux.sens || "illisible"} (biais ${flux.biais ?? "--"}/100)`} ; ${flux.ok ? flux.texteVolumeProfile : flux.raison}` },
           { nom: "Market Intel", sens: mtfOr.coherent ? mtfOr.direction : sensDepuisBiais(indicators.trend), preuve: mtfOr.coherent ? `cohérence M15/M5/M1 réelle : ${mtfOr.reason}` : `pas de cohérence M15/M5/M1, tendance EMA H1 ${indicators.trend}` },
-          { nom: "Order Flow / Stratégie", sens: sensDepuisBiais(flux.sens), preuve: `flux estimé — XM réel du cycle : ${flux.raison}` },
+          { nom: "Order Flow / Stratégie", sens: sensDepuisBiais(flux.sens), preuve: `flux estimé — XM réel du cycle : ${flux.raison} ; ${flux.ok ? flux.texteVolumeProfile : "Volume Profile delta illisible ce cycle"}` },
           { nom: "Trailing Stop", sens: !etatPosOr.verifiable ? null : etatPosOr.nombre === 0 ? sensSignalOr : posOr?.sens || null, preuve: !etatPosOr.verifiable ? "position MT5 non vérifiable : battement exécuteur absent ou périmé" : etatPosOr.nombre === 0 ? "battement frais : aucune position MT5 XAUUSD" : posOr ? `battement frais : position MT5 ${posOr.sens} confirmée` : "battement frais : position MT5 confirmée mais sens absent de la mémoire" },
           { nom: "Sniper Entry", sens: sniperOr.ok ? sensSignalOr : null, preuve: `validation réelle entrée/SL/TP/ratio : ${sniperOr.report}` },
         ];
@@ -1662,7 +1672,7 @@ export function RobotsProvider({ children }) {
         news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: `${news.reason} | ${rappelDaily}` },
         liquidity: { status: liquiditeOr.ok && !candidatContraireDaily(liquiditeOr.sens) ? "ok" : "idle", report: `${liquiditeOr.texte} | ${texteHunter} | ${veilleOr.texte}` },
         volume: flux.ok
-          ? { status: volumeSniperOr.sniperSignal && !candidatContraireDaily(volumeSniperOr.sniperSignal) ? "ok" : "idle", report: `Volume Profile M5 (estimé — XM) : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc} | Absorption M15 (estimé — XM) : volume dernière bougie ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` }
+          ? { status: volumeSniperOr.sniperSignal && !candidatContraireDaily(volumeSniperOr.sniperSignal) ? "ok" : "idle", report: `${flux.texteVolumeProfile} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc} | Absorption M15 (estimé — XM) : volume dernière bougie ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` }
           : { status: "idle", report: `${flux.raison} | Absorption M15 (estimé — XM) : volume ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` },
         // Journal des presque-trades refusés (30 décembre 2026) :
         // sans SQL nouveau, la dernière raison de refus complète
@@ -1751,6 +1761,12 @@ export function RobotsProvider({ children }) {
       const petitBtc = evaluateBtcPetitTrade({
         candles4h, candlesM15, price: priceData.price,
       });
+      // Paramètres Volume Profile d'Ariirai (30 décembre 2026) :
+      // Volume Cassure et le journal BTC lisent le même profil
+      // delta Binance réel, Value Area 70 %, POC jaune, VAH bleue,
+      // VAL rouge. Confirmation seulement : aucun score, aucun
+      // seuil et aucune décision BTC ne changent ici.
+      const profilBtc = calculerVolumeProfileDeltaBtc(candlesM5, priceData.price);
       // Suivi retracement FVG BTC en direct (petit trade M15,
       // frais d'abord ; principale prioritaire inchangée).
       const suiviFvgBtc = suiviRetracementFvg({
@@ -1783,7 +1799,7 @@ export function RobotsProvider({ children }) {
       } else {
         btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | Grande occasion principale validée : entrée directe prioritaire, petit trade BTC en attente ce cycle.` };
       }
-      btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${suiviFvgBtc.texte} | ${suiviObBtc.texte} | ${preparationBtc.texte} | ${confM5Btc.texte}`, suiviFvg: suiviFvgBtc, suiviOb: suiviObBtc, preparationOuverture: preparationBtc, confirmationM5: confM5Btc };
+      btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${profilBtc.texte} | ${suiviFvgBtc.texte} | ${suiviObBtc.texte} | ${preparationBtc.texte} | ${confM5Btc.texte}`, suiviFvg: suiviFvgBtc, suiviOb: suiviObBtc, preparationOuverture: preparationBtc, confirmationM5: confM5Btc, volumeProfile: profilBtc };
       const strategieBtcNom = btcInfo.btcPetitTrade && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
         ? "BTC PETIT TRADE"
         : "BTC TENDANCE CASSURE RETEST";
@@ -1856,7 +1872,7 @@ export function RobotsProvider({ children }) {
       const cassureVueBtc = btcInfo.niveau && sensBtc
         ? (sensBtc === "BUY" ? derniereH1Btc.close > btcInfo.niveau : derniereH1Btc.close < btcInfo.niveau)
         : null;
-      const texteVolumeBtc = `Volume H1 Binance : dernière bougie fermée${heureTahiti(derniereH1Btc?.time) ? ` (${heureTahiti(derniereH1Btc.time)} Polynésie)` : ""} ${ratioVolBtc == null ? "ratio non calculable" : `${ratioVolBtc.toFixed(2)}x la moyenne des 20 précédentes (confirmation cassure > 1,5x : ${ratioVolBtc > 1.5 ? "oui" : "non"})`}${btcInfo.niveau ? ` ; clôture H1 ${Number(derniereH1Btc.close).toFixed(0)} vs niveau ${Number(btcInfo.niveau).toFixed(0)} : cassure ${cassureVueBtc ? "vue" : "pas encore"}` : " ; pas de niveau H1 net ce cycle"}. Phase stratégie : ${phase}. Observation seulement : décision inchangée.`;
+      const texteVolumeBtc = `${profilBtc.texte} | Volume H1 Binance : dernière bougie fermée${heureTahiti(derniereH1Btc?.time) ? ` (${heureTahiti(derniereH1Btc.time)} Polynésie)` : ""} ${ratioVolBtc == null ? "ratio non calculable" : `${ratioVolBtc.toFixed(2)}x la moyenne des 20 précédentes (confirmation cassure > 1,5x : ${ratioVolBtc > 1.5 ? "oui" : "non"})`}${btcInfo.niveau ? ` ; clôture H1 ${Number(derniereH1Btc.close).toFixed(0)} vs niveau ${Number(btcInfo.niveau).toFixed(0)} : cassure ${cassureVueBtc ? "vue" : "pas encore"}` : " ; pas de niveau H1 net ce cycle"}. Phase stratégie : ${phase}. Observation seulement : décision inchangée.`;
       const derniereM15Btc = candlesM15[candlesM15.length - 1];
       const distanceNiveauBtc = btcInfo.niveau ? Math.abs(priceData.price - btcInfo.niveau) : null;
       const toucheRetestBtc = btcInfo.niveau && sensBtc
@@ -1894,7 +1910,7 @@ export function RobotsProvider({ children }) {
           { nom: "News BTC", sens: newsBtc.calendarConnected ? sensSignalBtc : null, preuve: `contrôle calendrier réel (ne devine pas la direction) : ${newsBtc.reason}` },
           { nom: "Régime H4", sens: sensBtc, preuve: `régime H4 réel EMA50/EMA200 : ${btcInfo.regime || "illisible"}` },
           { nom: "Niveau / Consolidation", sens: petitBtc.petit?.sweep ? petitBtc.petit.sens : cassureVueBtc ? sensBtc : null, preuve: petitBtc.petit?.sweep ? `sweep M15 réel niveau ${petitBtc.petit.sweep.niveau.toFixed(0)}, retour confirmé` : btcInfo.niveau ? `niveau H1 ${Number(btcInfo.niveau).toFixed(0)}, cassure ${cassureVueBtc ? "vue en clôture H1" : "pas encore vue"}` : "aucun niveau H1 net ni sweep propre ce cycle" },
-          { nom: "Volume Cassure", sens: deltaBtc == null || deltaBtc === 0 ? null : deltaBtc > 0 ? "BUY" : "SELL", preuve: deltaBtc == null ? "delta taker-buy Binance absent ce cycle" : `order flow Binance réel : delta M15 1 h ${deltaBtc.toFixed(1)}, CVD 3 h ${petitBtc.petit.delta12.toFixed(1)}, volume H1 ${ratioVolBtc == null ? "ratio illisible" : `${ratioVolBtc.toFixed(2)}x`}` },
+          { nom: "Volume Cassure", sens: deltaBtc == null || deltaBtc === 0 ? null : deltaBtc > 0 ? "BUY" : "SELL", preuve: `${deltaBtc == null ? "delta taker-buy Binance absent ce cycle" : `order flow Binance réel : delta M15 1 h ${deltaBtc.toFixed(1)}, CVD 3 h ${petitBtc.petit.delta12.toFixed(1)}, volume H1 ${ratioVolBtc == null ? "ratio illisible" : `${ratioVolBtc.toFixed(2)}x`}`} ; ${profilBtc.texte}` },
           { nom: "Retest M15", sens: petitBtc.signal === "BUY" || petitBtc.signal === "SELL" ? petitBtc.signal : toucheRetestBtc && rejetM15Btc ? sensBtc : null, preuve: petitBtc.signal === "BUY" || petitBtc.signal === "SELL" ? `petit trade M15 réel validé : ${petitBtc.textePetit}` : btcInfo.niveau ? `retest réel : touche du niveau ${toucheRetestBtc ? "oui" : "non"}, rejet dernière M15 ${rejetM15Btc ? "oui" : "non"}` : "aucun niveau à retester ce cycle" },
           { nom: "Validation Finale BTC", sens: validationBtc.ok ? sensSignalBtc : null, preuve: `validation réelle entrée/SL/TP/ratio : ${validationBtc.report}` },
           { nom: "Trailing BTC", sens: !etatPosBtc.verifiable ? null : etatPosBtc.nombre === 0 ? sensSignalBtc : posBtc?.sens || null, preuve: !etatPosBtc.verifiable ? "position MT5 non vérifiable : battement exécuteur absent ou périmé" : etatPosBtc.nombre === 0 ? "battement frais : aucune position MT5 BTCUSD" : posBtc ? `battement frais : position MT5 ${posBtc.sens} confirmée` : "battement frais : position MT5 confirmée mais sens absent de la mémoire" },
