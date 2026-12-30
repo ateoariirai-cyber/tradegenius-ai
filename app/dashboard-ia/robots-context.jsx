@@ -33,7 +33,7 @@ import { fetchMarketPrice, fetchHistoricalData } from "../../lib/data-engine";
 import { calculateAllIndicators } from "../../lib/indicators-engine";
 import { evaluateBtcTrend } from "../../lib/btc-trend-strategy";
 import { fetchXauPrice, fetchXauHistorical } from "../../lib/xau-data";
-import { evaluateAmdGold, evaluateIctGoldPetitTrade, niveauxPdhPdl, tendanceDailyOr } from "../../lib/amd-strategy";
+import { confirmationRetournementDailyOr, evaluateAmdGold, evaluateIctGoldPetitTrade, niveauxPdhPdl, tendanceDailyOr } from "../../lib/amd-strategy";
 import { analyserOrderFlowProfile, fluxConfirmeSignal, confirmationOrderFlowRenforcee } from "../../lib/orderflow-profile";
 import { checkRiskGuardianVeto } from "../../lib/risk-engine";
 import { checkNews } from "../../lib/news-intelligence-agent";
@@ -748,7 +748,24 @@ export function RobotsProvider({ children }) {
       // 3. M15 prépare les points d'entrée, 4. M5 exécute
       // seulement. Tendance neutre = aucun blocage ajouté.
       const veilleOr = niveauxPdhPdl(candles1h);
-      const tendanceDaily = tendanceDailyOr(veilleOr, priceData.price);
+      // Confirmation retournement/continuation daily validée
+      // par Ariirai le 30 décembre 2026 : tendance mémorisée,
+      // sweep intérieur confirmé en M15 dans le sens de la
+      // tendance = continuation ; cassure franche dehors avec
+      // continuation en clôture M15 nette = retournement, le
+      // sens autorisé suit ; simple mèche dehors avec retour
+      // dedans = sweep, ancienne tendance gardée. Affichée à
+      // chaque cycle dans la décision et Market Intel.
+      const tendanceDailyBase = tendanceDailyOr(veilleOr, priceData.price);
+      const confirmationDaily = confirmationRetournementDailyOr(
+        veilleOr, tendanceDailyBase, candlesM15, priceData.price);
+      const tendanceDaily = {
+        ...tendanceDailyBase,
+        tendance: confirmationDaily.tendanceRetenue,
+        sensAutorise: confirmationDaily.sensAutorise,
+        texte: confirmationDaily.texte,
+        confirmation: confirmationDaily,
+      };
       const appliquerTendanceDaily = (info) => {
         if (!tendanceDaily.sensAutorise || (info.signal !== "BUY" && info.signal !== "SELL")
           || info.signal === tendanceDaily.sensAutorise) return info;
