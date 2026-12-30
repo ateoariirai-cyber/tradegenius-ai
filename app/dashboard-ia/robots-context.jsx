@@ -88,6 +88,9 @@ function etatInitialRobot() {
     cycle: null,
     error: "",
     signaux: [],
+    // Bougies M5 du dernier cycle : servent au classement des
+    // raisons de sortie (progression du trade), affichage seulement.
+    bougiesM5: [],
     signauxError: "",
     stats: { total: null, buy: null, sell: null },
   };
@@ -607,6 +610,7 @@ export function RobotsProvider({ children }) {
 
       patchRobot(ROBOT_OR, {
         dataSource: `${priceData.source || "XM"} — ${priceData.status}`,
+        bougiesM5: candlesM5,
         strategyInfo: goldInfo,
         decision: {
           action: goldInfo.signal === "NO_TRADE" ? "NO_TRADE" : goldInfo.ictPetitTrade ? `ICT ${goldInfo.signal}` : `AMD+ICT ${goldInfo.signal}`,
@@ -757,6 +761,7 @@ export function RobotsProvider({ children }) {
 
       patchRobot(ROBOT_BTC, {
         dataSource: `${priceData.source || "Binance"} — ${priceData.status}`,
+        bougiesM5: candlesM5,
         strategyInfo: btcInfo,
         decision: {
           action: btcInfo.signal === "NO_TRADE" ? "NO_TRADE" : `BTC ${btcInfo.signal}`,

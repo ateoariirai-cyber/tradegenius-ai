@@ -15,6 +15,7 @@ import OrderFlowChart from "./OrderFlowChart";
 import FullscreenButton from "./FullscreenButton";
 import EclairButton from "./EclairButton";
 import { calculerPenalites, textePenalite } from "../../lib/auto-correction";
+import { classerRaisonSortie } from "../../lib/raisons-sortie";
 
 const LIBELLES = {
   XAUUSD: {
@@ -378,7 +379,16 @@ export default function RobotScreen({ symbol }) {
                           {s.stop_loss != null ? ` · SL ${s.stop_loss}` : ""}
                           {s.take_profit != null ? ` · TP ${s.take_profit}` : ""}
                           {resultat ? ` · résultat ${resultat}` : " · résultat non enregistré en base"}
+                          {resultat && s.prix_sortie != null ? ` · sortie ${s.prix_sortie}` : ""}
                         </small>
+                        {resultat ? (
+                          <>
+                            <br />
+                            <small style={{ color: "#5ee7ff" }}>
+                              🔎 {classerRaisonSortie(s, robot.bougiesM5).texte}
+                            </small>
+                          </>
+                        ) : null}
                       </span>
                       <strong style={{ color: s.type_signal === "BUY" ? "#00e6a8" : "#ff4d6d" }}>{s.type_signal}</strong>
                     </div>
@@ -419,6 +429,14 @@ export default function RobotScreen({ symbol }) {
                   ))}
                   {regrouper(fermes, sessionTahiti).map(([label, trades]) => (
                     <div key={label} className="dia-risk-item"><span>{ligneStats(label, statsTrades(trades))}</span></div>
+                  ))}
+                </div>
+                <div className="dia-risk-list" style={{ marginTop: 8 }}>
+                  <div className="dia-risk-item"><span>🔎 Raisons de sortie (pourquoi le trade a gagné ou perdu) :</span></div>
+                  {fermes.length === 0 ? (
+                    <div className="dia-risk-item"><span>Aucun trade fermé avec résultat à classer pour le moment.</span></div>
+                  ) : regrouper(fermes, (s) => classerRaisonSortie(s, robot.bougiesM5).categorie).map(([label, trades]) => (
+                    <div key={label} className="dia-risk-item"><span>{label} : {trades.length} trade(s), total {fmtUsd(trades.reduce((a, t) => a + t.pnl, 0))}.</span></div>
                   ))}
                 </div>
                 <div className="dia-risk-list" style={{ marginTop: 8 }}>
