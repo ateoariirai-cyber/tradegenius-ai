@@ -118,6 +118,67 @@ function rapportTrailing(signaux, prix, decimales) {
   };
 }
 
+// Confirmation de structure M15 (Or uniquement, validée par
+// Ariirai le 29 décembre 2026) : avant une entrée M5, on regarde
+// si la structure M15 vient de casser dans le même sens que le
+// signal AMD/ICT déjà existant. Définition simple et honnête :
+// swing M15 fractal (plus haut/bas que les 2 bougies de chaque
+// côté), puis cassure en CLÔTURE M15 au-delà du dernier swing
+// confirmé, sur une des 4 dernières bougies M15 fermées (1 h),
+// avec la clôture précédente encore de l'autre côté du niveau
+// (vraie cassure récente, pas un prix déjà au-delà depuis
+// longtemps). Dans le sens : +5 points, plafonnés par l'appelant
+// au score max de la stratégie, comme l'order flow. Contraire :
+// dit en clair, aucun nouveau blocage. Jamais un déclencheur
+// seul : sans signal AMD/ICT, cette fonction n'est pas appelée.
+// On observe dans le journal ; durcir plus tard seulement si les
+// trades contre le M15 perdent, décision à prendre avec Ariirai.
+function confirmationStructureM15(candlesM15, signal) {
+  if (signal !== "BUY" && signal !== "SELL") return { points: 0, texte: "" };
+  const bougies = (candlesM15 || []).filter((c) => {
+    if (!c || c.closed === false) return false;
+    const [open, high, low, close] = [c.open, c.high, c.low, c.close].map(Number);
+    return [open, high, low, close].every((x) => Number.isFinite(x) && x > 0)
+      && high >= Math.max(open, close, low)
+      && low <= Math.min(open, close, high);
+  }).slice(-40);
+  if (bougies.length < 15) {
+    return { points: 0, texte: "structure M15 : données insuffisantes pour classer la structure (moins de 15 bougies M15 fermées valides), pas de renfort, rien d'inventé" };
+  }
+  const estSwingHaut = (j) => j >= 2 && j <= bougies.length - 3
+    && [j - 2, j - 1, j + 1, j + 2].every((k) => Number(bougies[j].high) > Number(bougies[k].high));
+  const estSwingBas = (j) => j >= 2 && j <= bougies.length - 3
+    && [j - 2, j - 1, j + 1, j + 2].every((k) => Number(bougies[j].low) < Number(bougies[k].low));
+  // Dernière cassure récente, quel que soit son sens : c'est elle
+  // qui dit si le M15 confirme ou contredit le signal M5.
+  let cassure = null;
+  for (let i = Math.max(1, bougies.length - 4); i < bougies.length; i++) {
+    const close = Number(bougies[i].close);
+    const closePrecedente = Number(bougies[i - 1].close);
+    let swingHaut = null;
+    let swingBas = null;
+    for (let j = i - 3; j >= 2; j--) {
+      if (swingHaut == null && estSwingHaut(j)) swingHaut = Number(bougies[j].high);
+      if (swingBas == null && estSwingBas(j)) swingBas = Number(bougies[j].low);
+      if (swingHaut != null && swingBas != null) break;
+    }
+    if (swingHaut != null && closePrecedente <= swingHaut && close > swingHaut) {
+      cassure = { sens: "BUY", niveau: swingHaut, bougie: bougies[i] };
+    } else if (swingBas != null && closePrecedente >= swingBas && close < swingBas) {
+      cassure = { sens: "SELL", niveau: swingBas, bougie: bougies[i] };
+    }
+  }
+  if (!cassure) {
+    return { points: 0, texte: `structure M15 : aucune cassure récente en clôture M15 du dernier swing confirmé (4 dernières bougies), pas de renfort pour le ${signal}, pas de blocage ajouté` };
+  }
+  const heure = heureTahiti(cassure.bougie?.time);
+  const detail = `cassure ${cassure.sens === "BUY" ? "haussière" : "baissière"} récente en clôture M15 ${cassure.sens === "BUY" ? "au-dessus du dernier swing haut" : "en dessous du dernier swing bas"} ${cassure.niveau.toFixed(2)}${heure ? ` (bougie ${heure} Polynésie)` : ""}`;
+  if (cassure.sens === signal) {
+    return { points: 5, texte: `confirmation structure M15 : ${detail}, dans le sens du ${signal} (+5)` };
+  }
+  return { points: 0, texte: `structure M15 contraire : ${detail}, contre le ${signal} (signalé, pas de blocage ajouté)` };
+}
+
 function etatInitialRobot() {
   return {
     running: false,
@@ -615,6 +676,26 @@ export function RobotsProvider({ children }) {
         }
       }
 
+      // Confirmation de structure M15 (29 décembre 2026, validée
+      // par Ariirai) : si la structure M15 vient de casser dans le
+      // sens du signal AMD/ICT existant, +5 points plafonnés au
+      // score max de la stratégie, comme l'order flow. Si le M15
+      // contredit, c'est dit dans la raison et le rapport Market
+      // Intel, sans nouveau blocage. Jamais un déclencheur seul.
+      let texteStructureM15 = "";
+      let pointsStructureM15 = 0;
+      if (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") {
+        const structureM15 = confirmationStructureM15(candlesM15, goldInfo.signal);
+        pointsStructureM15 = structureM15.points;
+        texteStructureM15 = structureM15.texte;
+        const scoreMax = goldInfo.ictPetitTrade ? 100 : 125;
+        goldInfo = {
+          ...goldInfo,
+          score: goldInfo.score == null ? goldInfo.score : Math.min(goldInfo.score + structureM15.points, scoreMax),
+          reason: `${goldInfo.reason} + ${structureM15.texte}${goldInfo.score == null && structureM15.points ? " (score absent : renfort non appliqué)" : ""}`,
+        };
+      }
+
       // Confirmation proxy or réel (PAXG Binance, vrais trades) :
       // mentionnée dans le rapport Order Flow seulement. Ni
       // déclencheur ni veto, la décision ci-dessus est inchangée.
@@ -692,11 +773,12 @@ export function RobotsProvider({ children }) {
         },
       });
 
-      // Agents branchés pour de vrai en rapport seulement
-      // (29 décembre 2026) : Volume Sniper lit son détecteur
-      // d'absorption M15, Market Intel la cohérence M15/M5/M1 et
-      // les EMA H1, Trailing la position EXECUTED de la mémoire.
-      // Aucun effet sur la décision ci-dessus.
+      // Agents branchés pour de vrai (29 décembre 2026) : Volume
+      // Sniper lit son détecteur d'absorption M15 et Trailing la
+      // position EXECUTED de la mémoire, en rapport seulement.
+      // Market Intel rapporte la cohérence M15/M5/M1, les EMA H1
+      // et la confirmation de structure M15 appliquée plus haut
+      // (+5 dans le sens du signal, contraire signalé sans blocage).
       const volumeSniperOr = analyzeVolumeSniper(candlesM15);
       const mtfOr = analyzeMultiTimeframe(candlesM15, candlesM5, candlesM1);
       const tendanceEmaOr = indicators.trend === "BULLISH" ? "haussière" : indicators.trend === "BEARISH" ? "baissière" : "range";
@@ -712,7 +794,7 @@ export function RobotsProvider({ children }) {
         strategie: flux.ok
           ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` }
           : { status: "idle", report: `${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` },
-        market: { status: mtfOr.coherent ? "ok" : "idle", report: `Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason} Observation seulement : décision inchangée.` },
+        market: { status: mtfOr.coherent || pointsStructureM15 > 0 ? "ok" : "idle", report: `Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."}` },
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: sniperOr.report },
       });
