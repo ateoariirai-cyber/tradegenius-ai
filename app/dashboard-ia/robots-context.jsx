@@ -461,6 +461,12 @@ export function RobotsProvider({ children }) {
   // agent_reports existe depuis le 2026-12-28. L'écran lit le direct
   // à chaque cycle, la base garde l'historique Or et BTC.
   const [rapportsAgents, setRapportsAgents] = useState({ XAUUSD: {}, BTCUSD: {} });
+  // Battement de coeur de l'executeur PC (2026-12-30, valide par
+  // Ariirai) : le meme executeur couvre Or et BTC et ecrit toutes
+  // les ~10 s une ligne agent_reports agent_id=executor_heartbeat
+  // (symbol vide = les deux). Le panneau Sante montre pour de vrai
+  // s'il est vivant, au lieu de "non verifiable". Aucun SQL nouveau.
+  const [battementExecuteur, setBattementExecuteur] = useState(null);
 
   // Miroirs en ref pour les minuteurs (évite de relancer les intervalles).
   const controlsRef = useRef(agentControls);
@@ -542,6 +548,30 @@ export function RobotsProvider({ children }) {
     patchRobot(symbol, { stats: { total, buy, sell } });
   }, [patchRobot]);
 
+  const chargerBattement = useCallback(async () => {
+    const { data } = await supabase
+      .from("agent_reports")
+      .select("cree_le,report,status")
+      .eq("agent_id", "executor_heartbeat")
+      .order("cree_le", { ascending: false })
+      .limit(1);
+    if (data && data.length > 0) {
+      const texte = String(data[0].report || "");
+      const champ = (nom) => {
+        const m = new RegExp(`${nom}=([^ ]+)`).exec(texte);
+        return m ? m[1] : null;
+      };
+      setBattementExecuteur({
+        cree_le: data[0].cree_le || null,
+        solde: champ("solde"),
+        equite: champ("equite"),
+        symboles: champ("symboles"),
+        positions: champ("positions"),
+        texte,
+      });
+    }
+  }, []);
+
   const chargerControles = useCallback(async () => {
     const { data } = await supabase.from("agent_controls").select("agent_id,enabled");
     const map = {};
@@ -554,7 +584,12 @@ export function RobotsProvider({ children }) {
     chargerSignaux(ROBOT_OR);
     chargerSignaux(ROBOT_BTC);
     chargerControles();
-  }, [chargerCapital, chargerSignaux, chargerControles]);
+    chargerBattement();
+    // Relu toutes les 10 s : l'age du battement reste honnete meme
+    // si le temps reel ne passe pas.
+    const ivBattement = setInterval(chargerBattement, 10000);
+    return () => clearInterval(ivBattement);
+  }, [chargerCapital, chargerSignaux, chargerControles, chargerBattement]);
 
   useEffect(() => {
     const ch = supabase
@@ -566,9 +601,12 @@ export function RobotsProvider({ children }) {
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "account_snapshots" }, chargerCapital)
       .on("postgres_changes", { event: "*", schema: "public", table: "agent_controls" }, chargerControles)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "agent_reports" }, (payload) => {
+        if (payload.new?.agent_id === "executor_heartbeat") chargerBattement();
+      })
       .subscribe();
     return () => { supabase.removeChannel(ch); };
-  }, [chargerSignaux, chargerCapital, chargerControles]);
+  }, [chargerSignaux, chargerCapital, chargerControles, chargerBattement]);
 
   // Prix LIVE des deux robots toutes les 10s, indépendamment de l'écran.
   useEffect(() => {
@@ -1537,6 +1575,7 @@ export function RobotsProvider({ children }) {
     xmBalanceAt,
     agentControls,
     rapportsAgents,
+    battementExecuteur,
     chargerCapital,
     toggleAgent,
     setAuto,

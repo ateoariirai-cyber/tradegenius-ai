@@ -142,6 +142,7 @@ export default function RobotScreen({ symbol }) {
     xmBalance,
     xmBalanceAt,
     rapportsAgents,
+    battementExecuteur,
     agentControls,
     toggleAgent,
     setAuto,
@@ -199,10 +200,11 @@ export default function RobotScreen({ symbol }) {
     }
   };
 
-  // Horloge santé : réévalue les âges toutes les 30 s.
+  // Horloge santé : réévalue les âges toutes les 10 s (le battement
+  // de l'exécuteur PC arrive toutes les ~10 s).
   const [maintenant, setMaintenant] = useState(() => Date.now());
   useEffect(() => {
-    const iv = setInterval(() => setMaintenant(Date.now()), 30000);
+    const iv = setInterval(() => setMaintenant(Date.now()), 10000);
     return () => clearInterval(iv);
   }, []);
 
@@ -221,12 +223,21 @@ export default function RobotScreen({ symbol }) {
   const dernierSignal = robot.signaux?.[0];
   const dernierExecute = (robot.signaux || []).find((s) => s.status === "EXECUTED" || s.status === "CLOSED");
   const ageSnapshot = ageMinutes(xmBalanceAt, maintenant);
+  // Battement de coeur executeur PC (Or et BTC, meme executeur) :
+  // vivant si le dernier battement a moins de 60 s.
+  const ageBattementSec = battementExecuteur?.cree_le
+    ? Math.max(0, Math.round((maintenant - new Date(battementExecuteur.cree_le).getTime()) / 1000))
+    : null;
+  const executeurVivant = ageBattementSec != null && ageBattementSec <= 60;
   const alertesSante = [
     donneesFutures ? "bougies datées dans le futur (pont PC à l'heure serveur XM)" : null,
     donneesFigees && !donneesFutures ? "données figées ou pont muet" : null,
     ageCycle == null ? "aucun cycle agents encore lu sur cette page" : ageCycle > 2 ? "rapports agents vieux (page fermée ou cycle arrêté)" : null,
     !calendrierRepond ? "calendrier économique muet ou non confirmé" : null,
     robot.signauxError ? "mémoire des signaux illisible" : null,
+    !executeurVivant ? (ageBattementSec == null
+      ? "exécuteur PC : aucun battement de cœur reçu (nouvel exécuteur pas encore lancé ?)"
+      : `exécuteur PC muet depuis ${ageBattementSec} s (fenêtre noire fermée ou PC en veille ?)`) : null,
   ].filter(Boolean);
   const santeOk = alertesSante.length === 0;
 
@@ -331,7 +342,11 @@ export default function RobotScreen({ symbol }) {
           <div className="dia-risk-item"><span>Cycle agents : {dernierCycle ? `dernier rapport ${heureTahiti(new Date(dernierCycle).toISOString())}, ${texteAge(ageCycle)}` : "aucun rapport lu sur cette page (les cycles dépendent des pages ouvertes)"}.</span></div>
           <div className="dia-risk-item"><span>Calendrier économique : {calendrierRepond ? `répond — ${rapportNews.report}` : rapportNews ? `muet ou non confirmé — ${rapportNews.report}` : "pas encore lu ce cycle"}.</span></div>
           <div className="dia-risk-item"><span>Mémoire : {robot.signauxError ? `illisible — ${robot.signauxError}` : `${robot.signaux.length} signal(aux) lu(s)${dernierSignal ? `, dernier ${heureTahiti(dernierSignal.cree_le || dernierSignal.created_at)} (${dernierSignal.type_signal} ${dernierSignal.status || ""})` : ""}`}.</span></div>
-          <div className="dia-risk-item"><span>Exécuteur PC : non vérifiable en direct depuis le site ; prouvable en base : {dernierExecute ? `dernier signal ${dernierExecute.status} n°${dernierExecute.id}${dernierExecute.closed_at ? `, fermé ${heureTahiti(dernierExecute.closed_at)}` : ""}` : "aucun signal EXECUTED/CLOSED lu"} ; solde snapshot {xmBalanceAt ? `${heureTahiti(xmBalanceAt)}, ${texteAge(ageSnapshot)}` : "âge inconnu"}.</span></div>
+          <div className="dia-risk-item"><span>Exécuteur PC : {executeurVivant
+            ? `💓 vivant, battement il y a ${ageBattementSec} s (${heureTahiti(battementExecuteur.cree_le)})${battementExecuteur.solde ? `, solde démo ${battementExecuteur.solde} USD` : ""}${battementExecuteur.symboles ? `, couvre ${battementExecuteur.symboles}` : ""}${battementExecuteur.positions ? `, positions MT5 rapportées ${battementExecuteur.positions}` : ""}`
+            : ageBattementSec == null
+              ? "aucun battement de cœur reçu : lance le nouvel exécuteur avec battement sur ton PC"
+              : `🔴 muet depuis ${ageBattementSec} s (dernier battement ${heureTahiti(battementExecuteur.cree_le)}) : vérifier la fenêtre noire DÉMO ACTIF et la veille du PC`} ; dernier signal {dernierExecute ? `${dernierExecute.status} n°${dernierExecute.id}` : "aucun EXECUTED/CLOSED lu"} ; solde snapshot pont {xmBalanceAt ? `${heureTahiti(xmBalanceAt)}, ${texteAge(ageSnapshot)}` : "âge inconnu"}. Stop suiveur : pas de connexion Supabase, son battement n'est pas vérifiable depuis le site (vérifier sa fenêtre noire).</span></div>
         </div>
         <div className="dia-agent-msg" style={{ marginTop: 8 }}>
           Surveillance en affichage seulement : aucun nouveau blocage, les protections existantes restent seules à décider.
