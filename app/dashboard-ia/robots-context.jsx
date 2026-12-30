@@ -423,6 +423,155 @@ function suiviRetracementFvg({ listes, execCandles, price, sensPrefere = null, d
   return { zone: z, etat: "rejet", texte: `Suivi FVG ${etiquette} : ${nouveau}${base} : rejet confirmé aux 50 % dans le sens ${z.sens} (validation seulement dans la stratégie existante, jamais déclencheur seul)${retrait}.` };
 }
 
+
+// Suivi order block en formation + préparation d'ouverture
+// confirmée en M5 (30 décembre 2026, validé par Ariirai, Or ET
+// BTC) : les agents voient d'avance le nouveau FVG valide puis
+// le nouvel order block qui se forme, se basent d'avance sur la
+// stratégie et préparent l'ouverture ; l'ouverture ne part que
+// si la confirmation M5 réelle est là ET que toutes les
+// validations existantes passent. Préparation = affichage,
+// jamais un déclencheur seul.
+function suiviOrderBlockFormation({ listes, execCandles, price, sensPrefere = null, decimales = 2, etiquette }) {
+  const fmt = (x) => Number(x).toFixed(decimales);
+  const valides = (candles) => (candles || []).filter((c) => c && c.closed !== false
+    && [c.open, c.high, c.low, c.close].every((x) => Number.isFinite(Number(x)) && Number(x) > 0));
+  const exec = valides(execCandles).slice(-12);
+  const derniereExec = exec[exec.length - 1] || null;
+  const zones = [];
+  for (const { timeframe, candles, fenetre, ageMax, minutes } of listes) {
+    const bougies = valides(candles).slice(-fenetre);
+    if (bougies.length < 15) continue;
+    const ranges = bougies.slice(-14).map((c) => Number(c.high) - Number(c.low));
+    const atrApprox = ranges.reduce((s2, x) => s2 + x, 0) / Math.max(ranges.length, 1);
+    if (!(atrApprox > 0)) continue;
+    for (let i = 10; i < bougies.length; i++) {
+      const c = bougies[i];
+      if (Math.abs(Number(c.close) - Number(c.open)) < 0.5 * atrApprox) continue;
+      const precedentes = bougies.slice(i - 10, i);
+      const sens = Number(c.close) > Math.max(...precedentes.map((x) => Number(x.high))) ? "BUY"
+        : Number(c.close) < Math.min(...precedentes.map((x) => Number(x.low))) ? "SELL" : null;
+      if (!sens) continue;
+      for (let j = i - 1; j >= Math.max(0, i - 5); j--) {
+        const o = bougies[j];
+        const opposee = sens === "BUY" ? Number(o.close) < Number(o.open) : Number(o.close) > Number(o.open);
+        if (!opposee) continue;
+        const bas = Number(o.low), haut = Number(o.high);
+        if (!(haut > bas)) break;
+        if (zones.some((z) => z.timeframe === timeframe && z.sens === sens
+          && Math.abs(z.bas - bas) < 0.01 && Math.abs(z.haut - haut) < 0.01)) break;
+        let mitigee = false;
+        for (let k = i + 1; k < bougies.length; k++) {
+          if (sens === "BUY" ? Number(bougies[k].close) < bas : Number(bougies[k].close) > haut) { mitigee = true; break; }
+        }
+        const age = bougies.length - 1 - j;
+        const ageDisplacement = bougies.length - 1 - i;
+        if (age <= ageMax) zones.push({ timeframe, sens, bas, haut, mitigee, age, ageDisplacement, minutes, heure: heureTahiti(o?.time) });
+        break;
+      }
+    }
+  }
+  if (!zones.length || !(price > 0)) {
+    return { texte: `Suivi order block ${etiquette} : aucun order block frais repéré ce cycle, rien d'inventé.`, zone: null, etat: "aucun" };
+  }
+  const triees = [...zones].sort((x, y) => Number(x.mitigee) - Number(y.mitigee)
+    || Number(sensPrefere && x.sens !== sensPrefere) - Number(sensPrefere && y.sens !== sensPrefere)
+    || x.age * x.minutes - y.age * y.minutes);
+  const z = triees[0];
+  const anciens = zones.filter((x) => x.mitigee && x !== z).length;
+  const retrait = anciens ? ` ; ${anciens} ancien(s) order block(s) mitigé(s)/cassé(s) en retrait, non fiable(s)` : "";
+  const ageTexte = z.age === 0 ? "à l'instant" : `il y a ${z.age} bougie(s) ${z.timeframe} (environ ${z.age * z.minutes} min)`;
+  const base = `order block ${z.timeframe} ${z.sens} ${fmt(z.bas)}–${fmt(z.haut)}, formé ${ageTexte}${z.heure ? ` (${z.heure} Polynésie)` : ""}, prix ${fmt(price)}`;
+  if (z.mitigee) {
+    return { zone: z, etat: "casse", texte: `Suivi order block ${etiquette} : aucun order block frais, le plus récent est cassé/mitigué, non fiable : ${base}. Pas d'ouverture sur cet ancien order block${retrait}.` };
+  }
+  const casseExec = exec.some((c) => z.sens === "BUY" ? Number(c.close) < z.bas : Number(c.close) > z.haut);
+  if (casseExec) {
+    return { zone: z, etat: "casse", texte: `Suivi order block ${etiquette} : ${base} : order block cassé/mitigué, non fiable (clôture récente au-delà du côté lointain), pas d'ouverture${retrait}.` };
+  }
+  const touche = exec.some((c) => Number(c.low) <= z.haut && Number(c.high) >= z.bas)
+    || (price >= z.bas && price <= z.haut);
+  const rejet = touche && derniereExec && (z.sens === "BUY"
+    ? price > z.haut && Number(derniereExec.close) > z.haut
+    : price < z.bas && Number(derniereExec.close) < z.bas);
+  if (rejet) {
+    return { zone: z, etat: "rejet", texte: `Suivi order block ${etiquette} : ${base} : rejet confirmé sur l'order block dans le sens ${z.sens} (validation seulement dans la stratégie existante)${retrait}.` };
+  }
+  if (z.ageDisplacement <= 2) {
+    return { zone: z, etat: "formation", texte: `Suivi order block ${etiquette} : order block en formation, ${base} : displacement ${z.sens} tout récent, les agents se basent d'avance sur la stratégie, pas encore d'ouverture${retrait}.` };
+  }
+  const distance = price < z.bas ? z.bas - price : price > z.haut ? price - z.haut : 0;
+  if (distance > 0) {
+    return { zone: z, etat: "retracement", texte: `Suivi order block ${etiquette} : order block confirmé, ${base} : prix en retracement vers l'order block (distance ${fmt(distance)}), rejet pas encore confirmé${retrait}.` };
+  }
+  return { zone: z, etat: "confirme", texte: `Suivi order block ${etiquette} : order block confirmé, ${base} : prix dans la zone, rejet pas encore confirmé${retrait}.` };
+}
+
+// Confirmation M5 réelle : rejet, displacement ou structure M5
+// dans le sens, sur bougies M5 fermées. Contraire dit en clair.
+function confirmationM5(candlesM5, sens, decimales = 2) {
+  const fmt = (x) => Number(x).toFixed(decimales);
+  const bougies = (candlesM5 || []).filter((c) => c && c.closed !== false
+    && [c.open, c.high, c.low, c.close].every((x) => Number.isFinite(Number(x)) && Number(x) > 0)).slice(-20);
+  if (bougies.length < 6 || (sens !== "BUY" && sens !== "SELL")) {
+    return { ok: false, texte: "confirmation M5 absente : bougies M5 fermées insuffisantes, rien d'inventé" };
+  }
+  const derniere = bougies[bougies.length - 1];
+  const precedente = bougies[bougies.length - 2];
+  const ranges = bougies.slice(-14).map((c) => Number(c.high) - Number(c.low));
+  const atrApprox = ranges.reduce((s2, x) => s2 + x, 0) / Math.max(ranges.length, 1);
+  const corps = Number(derniere.close) - Number(derniere.open);
+  const heure = heureTahiti(derniere?.time);
+  const quand = heure ? ` (bougie M5 ${heure} Polynésie)` : "";
+  const displacement = atrApprox > 0 && Math.abs(corps) >= 0.6 * atrApprox
+    && (sens === "BUY" ? corps > 0 : corps < 0);
+  const rejet = sens === "BUY"
+    ? Number(derniere.low) < Number(precedente.low) && Number(derniere.close) > Number(derniere.open)
+      && Number(derniere.close) > Number(precedente.close)
+    : Number(derniere.high) > Number(precedente.high) && Number(derniere.close) < Number(derniere.open)
+      && Number(derniere.close) < Number(precedente.close);
+  const swing = bougies.slice(0, -1);
+  const structure = sens === "BUY"
+    ? Number(derniere.close) > Math.max(...swing.slice(-10).map((c) => Number(c.high)))
+    : Number(derniere.close) < Math.min(...swing.slice(-10).map((c) => Number(c.low)));
+  if (displacement || rejet || structure) {
+    const quoi = displacement ? `displacement M5 ${sens} (corps ${fmt(Math.abs(corps))})`
+      : structure ? `structure M5 cassée dans le sens ${sens} (clôture ${fmt(derniere.close)})`
+      : `rejet M5 dans le sens ${sens} (clôture ${fmt(derniere.close)})`;
+    return { ok: true, texte: `confirmation M5 réelle : ${quoi}${quand}` };
+  }
+  const contraire = sens === "BUY" ? corps < 0 : corps > 0;
+  return { ok: false, texte: `confirmation M5 ${contraire ? "contraire" : "absente"} : dernière M5 ${Number(derniere.close) >= Number(derniere.open) ? "verte" : "rouge"} clôture ${fmt(derniere.close)}${quand}, pas de rejet/displacement/structure M5 dans le sens ${sens}` };
+}
+
+// Préparation d'ouverture : FVG frais suivi + order block en
+// formation/confirmé du même sens, alignés avec la stratégie.
+// Affichage seulement, sans ouvrir ; l'ouverture exige la
+// confirmation M5 et toutes les validations existantes.
+function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquette, risqueParPoint }) {
+  const fmt = (x) => Number(x).toFixed(decimales);
+  const fvg = suiviFvg?.zone, ob = suiviOb?.zone;
+  if (!fvg || !ob || suiviFvg.etat === "casse" || suiviOb.etat === "casse" || fvg.sens !== ob.sens) {
+    const raison = !fvg || suiviFvg.etat === "casse" ? "pas de FVG frais suivi"
+      : !ob || suiviOb.etat === "casse" ? "pas d'order block frais suivi"
+      : `FVG ${fvg.sens} et order block ${ob.sens} pas du même sens`;
+    return { prete: false, sens: null, texte: `Préparation d'ouverture ${etiquette} : pas d'ouverture préparée (${raison}), les agents observent d'avance.` };
+  }
+  const sens = fvg.sens;
+  const entree = fvg.milieu;
+  const stop = sens === "BUY" ? Math.min(fvg.bas, ob.bas) : Math.max(fvg.haut, ob.haut);
+  const risqueDistance = Math.abs(entree - stop);
+  const risqueUsd = risqueDistance * risqueParPoint;
+  const objectif = sens === "BUY" ? entree + 1.8 * risqueDistance : entree - 1.8 * risqueDistance;
+  if (!(risqueDistance > 0) || risqueUsd > 3) {
+    return { prete: false, sens, texte: `Préparation d'ouverture ${etiquette} : FVG et order block ${sens} alignés mais stop envisagé trop loin (entrée ${fmt(entree)}, stop ${fmt(stop)}, risque estimé ${risqueUsd.toFixed(2)} USD au-delà de 3 USD), pas d'ouverture préparée.` };
+  }
+  return {
+    prete: true, sens, entree, stop, objectif, risqueUsd,
+    texte: `Ouverture préparée ${etiquette} ${sens}, en attente confirmation M5 : FVG ${fvg.timeframe} frais + order block ${ob.timeframe} ${suiviOb.etat === "formation" ? "en formation" : "confirmé"} du même sens, entrée envisagée ${fmt(entree)} (50 % du FVG), stop envisagé ${fmt(stop)} au-delà de la zone, objectif envisagé ${fmt(objectif)} (ratio 1:1,8), risque estimé ${risqueUsd.toFixed(2)} USD ≤ 3 USD, prix ${fmt(price)}. Sans confirmation M5 réelle et validations existantes, pas d'ouverture.`,
+  };
+}
+
 function confirmationZonesH1(reperage, signal, entree) {
   if (signal !== "BUY" && signal !== "SELL") return { points: 0, texte: "" };
   const prixEntree = Number(entree);
@@ -1028,6 +1177,18 @@ export function RobotsProvider({ children }) {
         execCandles: candlesM5, price: priceData.price,
         sensPrefere: tendanceDaily.sensAutorise, decimales: 2, etiquette: "Or",
       });
+      const suiviObOr = suiviOrderBlockFormation({
+        listes: [
+          { timeframe: "H1", candles: candles1h, fenetre: 120, ageMax: 72, minutes: 60 },
+          { timeframe: "M15", candles: candlesM15, fenetre: 96, ageMax: 96, minutes: 15 },
+        ],
+        execCandles: candlesM5, price: priceData.price,
+        sensPrefere: tendanceDaily.sensAutorise, decimales: 2, etiquette: "Or",
+      });
+      const preparationOr = preparationOuverture({
+        suiviFvg: suiviFvgOr, suiviOb: suiviObOr, price: priceData.price,
+        decimales: 2, etiquette: "Or", risqueParPoint: 1,
+      });
       // Stratégie principale Or : AMD (accumulation, manipulation,
       // distribution), sessions de Londres et New York.
       let goldInfo = evaluateAmdGold({
@@ -1085,7 +1246,7 @@ export function RobotsProvider({ children }) {
       if (!goldInfo.reason.includes("Tendance daily")) {
         goldInfo = { ...goldInfo, reason: `${tendanceDaily.texte} | ${goldInfo.reason}` };
       }
-      goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${suiviFvgOr.texte}`, suiviFvg: suiviFvgOr };
+      goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${preparationOr.texte}`, suiviFvg: suiviFvgOr, suiviOb: suiviObOr, preparationOuverture: preparationOr };
       goldInfo = { ...goldInfo, tendanceDaily };
       // Objectif avant le prochain order block H1 (30 décembre
       // 2026) : ajuste le TP du signal robot dans le sens daily,
@@ -1214,6 +1375,16 @@ export function RobotsProvider({ children }) {
           }
         }
       }
+      // Ouverture préparée Or : confirmation M5 réelle exigée
+      // quand FVG frais + order block alignés ont préparé
+      // l'ouverture dans le sens du signal validé.
+      if ((goldInfo.signal === "BUY" || goldInfo.signal === "SELL")
+        && preparationOr.prete && preparationOr.sens === goldInfo.signal) {
+        const confM5Or = confirmationM5(candlesM5, goldInfo.signal, 2);
+        goldInfo = confM5Or.ok
+          ? { ...goldInfo, reason: `${goldInfo.reason} | ${confM5Or.texte} : ouverture autorisée par la préparation, toutes validations existantes déjà passées.` }
+          : { ...goldInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: `Ouverture préparée ${goldInfo.signal} non ouverte : ${confM5Or.texte}. En attente confirmation M5. Setup vu mais non tradé : ${goldInfo.reason}` };
+      }
       // Consensus annonce Or 9/9 : votes depuis les lectures
       // réelles de ce cycle, preuve nommée par agent.
       const volumeSniperOr = analyzeVolumeSniper(candlesM15);
@@ -1259,6 +1430,10 @@ export function RobotsProvider({ children }) {
             : null,
           zonesH1: (reperageH1.zonesAffichage || reperageH1.zones || []).slice(0, 3).map((z) => ({
             type: z.type, sens: z.sens, bas: z.bas, haut: z.haut, mitigee: z.mitigee,
+            suiviOb: Boolean(suiviObOr.zone && z.type === "OB" && suiviObOr.zone.timeframe === "H1"
+              && z.sens === suiviObOr.zone.sens
+              && Math.abs(z.bas - suiviObOr.zone.bas) < 0.01
+              && Math.abs(z.haut - suiviObOr.zone.haut) < 0.01),
             suivi: Boolean(suiviFvgOr.zone && z.type === "FVG" && suiviFvgOr.zone.timeframe === "H1"
               && z.sens === suiviFvgOr.zone.sens
               && Math.abs(z.bas - suiviFvgOr.zone.bas) < 0.01
@@ -1333,7 +1508,7 @@ export function RobotsProvider({ children }) {
         strategie: flux.ok
           ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` }
           : { status: "idle", report: `${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` },
-        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte} | ${suiviFvgOr.texte}${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + texteCorrespondanceMarket },
+        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte} | ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${preparationOr.texte}${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + texteCorrespondanceMarket },
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2, tendanceDaily.sensAutorise),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${sniperOr.report} ${(goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? etiquetteDaily(goldInfo.signal, "Signal validé", Boolean(goldInfo.fusionDailyIct)) : rappelDaily}` },
       };
@@ -1421,6 +1596,16 @@ export function RobotsProvider({ children }) {
         sensPrefere: petitBtc.regime === "HAUSSIER" ? "BUY" : petitBtc.regime === "BAISSIER" ? "SELL" : null,
         decimales: 0, etiquette: "BTC petit trade",
       });
+      const suiviObBtc = suiviOrderBlockFormation({
+        listes: [{ timeframe: "M15", candles: candlesM15, fenetre: 96, ageMax: 96, minutes: 15 }],
+        execCandles: candlesM5, price: priceData.price,
+        sensPrefere: petitBtc.regime === "HAUSSIER" ? "BUY" : petitBtc.regime === "BAISSIER" ? "SELL" : null,
+        decimales: 0, etiquette: "BTC petit trade",
+      });
+      const preparationBtc = preparationOuverture({
+        suiviFvg: suiviFvgBtc, suiviOb: suiviObBtc, price: priceData.price,
+        decimales: 0, etiquette: "BTC petit trade", risqueParPoint: 0.01,
+      });
       const principaleValidee = btcInfo.signal === "BUY" || btcInfo.signal === "SELL";
       if (!principaleValidee && (petitBtc.signal === "BUY" || petitBtc.signal === "SELL")) {
         btcInfo = {
@@ -1434,7 +1619,7 @@ export function RobotsProvider({ children }) {
       } else {
         btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | Grande occasion principale validée : entrée directe prioritaire, petit trade BTC en attente ce cycle.` };
       }
-      btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${suiviFvgBtc.texte}`, suiviFvg: suiviFvgBtc };
+      btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${suiviFvgBtc.texte} | ${suiviObBtc.texte} | ${preparationBtc.texte}`, suiviFvg: suiviFvgBtc, suiviOb: suiviObBtc, preparationOuverture: preparationBtc };
       const strategieBtcNom = btcInfo.btcPetitTrade && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
         ? "BTC PETIT TRADE"
         : "BTC TENDANCE CASSURE RETEST";
@@ -1481,6 +1666,17 @@ export function RobotsProvider({ children }) {
           }
         }
       }
+      // Ouverture préparée BTC : confirmation M5 réelle exigée
+      // quand la préparation petit trade est alignée au signal.
+      // La grande occasion principale sans préparation alignée
+      // garde son entrée directe prioritaire inchangée.
+      if ((btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
+        && preparationBtc.prete && preparationBtc.sens === btcInfo.signal) {
+        const confM5Btc = confirmationM5(candlesM5, btcInfo.signal, 0);
+        btcInfo = confM5Btc.ok
+          ? { ...btcInfo, reason: `${btcInfo.reason} | ${confM5Btc.texte} : ouverture autorisée par la préparation, toutes validations existantes déjà passées.` }
+          : { ...btcInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: `Ouverture préparée ${btcInfo.signal} non ouverte : ${confM5Btc.texte}. En attente confirmation M5. Setup vu mais non tradé : ${btcInfo.reason}` };
+      }
       let veto = !risque.approved || btcInfo.signal === "NO_TRADE";
       const phase = btcInfo.phase || "--";
       // Volume Cassure et Retest M15 branchés pour de vrai en
@@ -1515,8 +1711,8 @@ export function RobotsProvider({ children }) {
       // rapport décoratif. Le petit trade est dit par les agents
       // concernés, étiqueté exceptionnel seulement si tout passe.
       const rappelPetitBtc = principaleValidee
-        ? ` Grande occasion principale prioritaire ce cycle : petit trade BTC en attente, sans bloquer ni retarder la principale. ${suiviFvgBtc.texte}`
-        : ` ${petitBtc.textePetit} ${suiviFvgBtc.texte}`;
+        ? ` Grande occasion principale prioritaire ce cycle : petit trade BTC en attente, sans bloquer ni retarder la principale. ${suiviFvgBtc.texte} ${suiviObBtc.texte} ${preparationBtc.texte}`
+        : ` ${petitBtc.textePetit} ${suiviFvgBtc.texte} ${suiviObBtc.texte} ${preparationBtc.texte}`;
       const deltaM15Btc = petitBtc.petit && petitBtc.petit.delta4 != null
         ? ` Order flow Binance réel (taker-buy, pas estimé) : delta M15 1 h ${petitBtc.petit.delta4.toFixed(1)}, CVD 3 h ${petitBtc.petit.delta12.toFixed(1)}, dans le sens du candidat ${petitBtc.petit.sens} : ${petitBtc.petit.fluxDansSens ? "oui" : "non"}.`
         : " Order flow Binance réel : delta taker-buy M15 absent ce cycle, dit honnêtement.";

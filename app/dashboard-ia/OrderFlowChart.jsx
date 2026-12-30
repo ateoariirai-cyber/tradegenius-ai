@@ -612,7 +612,7 @@ export default function OrderFlowChart({ symbol, info, livePrice, overlay = null
                 textAnchor="end" fill={couleur} fontSize="13" fontWeight="800">
                 {z.type === "OB" ? "Order block" : "FVG"} H1 {z.sens}
                 {z.type === "FVG" ? ` · 50 % ${fmtAxe(milieuZone, estOr, pasAxe)}` : ""}
-                {z.suivi ? " · FVG suivi" : ""}
+                {z.suivi ? " · FVG suivi" : ""}{z.suiviOb ? " · order block suivi" : ""}
                 {z.mitigee ? " · mitigée" : ""}
               </text>
             </g>
