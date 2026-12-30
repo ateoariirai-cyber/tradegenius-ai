@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { supabase } from "../../lib/supabase";
 import { useRobots } from "./robots-context";
+import AgentAvatar from "./AgentAvatar";
 
 const AGENTS_META = [
   { id: "risk_guardian", step: "0️⃣", name: "Risk Guardian", role: "Veto absolu" },
@@ -93,44 +94,35 @@ export default function AgentsReport({ symbol }) {
         </button>
       </div>
 
-      <table style={{ width: "100%", fontSize: 12, color: "#dceeff", borderCollapse: "collapse" }}>
-        <thead>
-          <tr style={{ color: "#6f9cc4", textTransform: "uppercase", fontSize: 10 }}>
-            <th style={{ textAlign: "left", padding: "6px 4px" }}>Agent</th>
-            <th style={{ textAlign: "left", padding: "6px 4px" }}>Rôle</th>
-            <th style={{ textAlign: "left", padding: "6px 4px" }}>Statut</th>
-            <th style={{ textAlign: "left", padding: "6px 4px" }}>Dernier rapport</th>
-            <th style={{ textAlign: "left", padding: "6px 4px" }}>Heure</th>
-          </tr>
-        </thead>
-        <tbody>
-          {AGENTS_META.map((a) => {
-            const rep = lastByAgent[a.id];
-            const dotColor =
-              !rep ? "#6f9cc4"
-              : rep.status === "ok" ? "#00e6a8"
-              : rep.status === "veto" ? "#ff5f9e"
-              : rep.status === "error" ? "#ff4d6d"
-              : "#f7b731";
-            return (
-              <tr key={a.id} style={{ borderTop: "1px solid rgba(94,231,255,0.12)" }}>
-                <td style={{ padding: "6px 4px" }}>{a.step} {a.name}</td>
-                <td style={{ padding: "6px 4px", color: "#9fc3e0" }}>{a.role}</td>
-                <td style={{ padding: "6px 4px" }}>
-                  <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 4, background: dotColor, marginRight: 6 }} />
-                  {rep ? rep.status : "idle"}
-                </td>
-                <td style={{ padding: "6px 4px", color: "#9fc3e0", maxWidth: 380, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {rep ? rep.report : "Aucun rapport"}
-                </td>
-                <td style={{ padding: "6px 4px", color: "#6f9cc4", fontSize: 10 }}>
-                  {rep ? new Date(rep.cree_le).toLocaleString() : "—"}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <div className="dia-agents-grid">
+        {AGENTS_META.map((a, i) => {
+          const rep = lastByAgent[a.id];
+          const statut = rep ? rep.status : "idle";
+          const dotColor =
+            !rep ? "#6f9cc4"
+            : rep.status === "ok" ? "#00e6a8"
+            : rep.status === "veto" ? "#ff5f9e"
+            : rep.status === "error" ? "#ff4d6d"
+            : "#f7b731";
+          return (
+            <article key={a.id} className={`dia-agent-capsule dia-agent-${statut}`}>
+              <div className="dia-agent-capsule-head">
+                <AgentAvatar index={i} status={statut} label={a.name} />
+                <div className="dia-agent-capsule-id">
+                  <div className="dia-agent-name">{a.step} {a.name}</div>
+                  <div className="dia-agent-role">{a.role}</div>
+                  <div className="dia-agent-statut" style={{ color: dotColor }}>
+                    <span className="dia-dot" style={{ background: dotColor, boxShadow: `0 0 8px ${dotColor}` }} />
+                    {statut}
+                  </div>
+                </div>
+              </div>
+              <div className="dia-agent-rapport">{rep ? rep.report : "Aucun rapport"}</div>
+              <div className="dia-agent-heure">{rep ? new Date(rep.cree_le).toLocaleString() : "—"}</div>
+            </article>
+          );
+        })}
+      </div>
 
       {loading && <div style={{ fontSize: 11, color: "#6f9cc4", marginTop: 6 }}>Chargement...</div>}
       {erreurLecture && !aDesRapportsDirects && (

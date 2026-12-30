@@ -428,3 +428,125 @@
   .dia-of-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dia-of-grid { grid-template-columns: 1fr; }
 }
+
+/* ============================================================
+   DESIGN FUTURISTE N°2 — bleu nuit, cyan, touches dorées
+   Choisi par Ariirai le 30 décembre 2026 (maquette n°2).
+   VISUEL SEULEMENT : aucune fonction, aucune ligne du graphique
+   (PDH, PDL, 50 % daily, FVG, order blocks, POC, Value Area,
+   VWAP et toutes les étiquettes) n'est retirée ni modifiée.
+   Le graphique garde son code, ses timeframes, son zoom et son
+   déplacement type TradingView ; seul son cadre change.
+   ============================================================ */
+.dia-root {
+  background:
+    radial-gradient(1100px 520px at 85% -10%, rgba(247, 183, 49, 0.14), transparent 60%),
+    radial-gradient(1200px 700px at 8% -12%, rgba(34, 211, 238, 0.20), transparent 58%),
+    radial-gradient(900px 600px at 50% 115%, rgba(37, 99, 235, 0.16), transparent 60%),
+    linear-gradient(180deg, #04101f 0%, #020617 55%, #01040c 100%);
+  color: #e6f4ff;
+  padding: clamp(10px, 2vw, 22px);
+}
+.dia-topbar, .dia-panel, .dia-metric-box, .dia-of-card, .dia-of-sub {
+  background: linear-gradient(155deg, rgba(13, 42, 82, 0.72), rgba(3, 12, 28, 0.86) 58%, rgba(2, 8, 20, 0.92));
+  border: 1px solid rgba(103, 232, 249, 0.28);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 rgba(165, 243, 252, 0.16), inset 0 0 34px rgba(14, 116, 144, 0.12), 0 14px 34px rgba(0, 0, 0, 0.45), 0 0 22px rgba(34, 211, 238, 0.07);
+  backdrop-filter: blur(10px);
+}
+.dia-topbar { border-radius: 22px; padding: 14px 18px; border-color: rgba(247, 183, 49, 0.32); }
+.dia-title {
+  font-size: clamp(19px, 2.6vw, 27px); letter-spacing: 1.2px;
+  background: linear-gradient(90deg, #f8fafc, #67e8f9 55%, #f7b731);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  text-shadow: none;
+}
+.dia-badge-live { border-radius: 999px; border-color: rgba(247, 183, 49, 0.55); color: #fde68a; background: rgba(247, 183, 49, 0.10); }
+.dia-panel { padding: 15px; }
+.dia-panel-title { color: #a5f3fc; letter-spacing: 1.4px; font-size: 12px; }
+.dia-price-tag { color: #f7b731; font-size: 13px; }
+.dia-btn-agent, .dia-of-controls button {
+  border-radius: 999px; padding: 7px 14px;
+  background: linear-gradient(155deg, rgba(14, 60, 105, 0.85), rgba(3, 18, 38, 0.92));
+  border: 1px solid rgba(103, 232, 249, 0.42); color: #cffafe;
+  box-shadow: inset 0 1px 0 rgba(165, 243, 252, 0.18), 0 6px 16px rgba(0,0,0,0.35);
+}
+.dia-btn-agent:hover, .dia-of-controls button:hover { border-color: #f7b731; color: #fde68a; }
+.dia-btn-primary {
+  border-radius: 999px; padding: 10px 20px;
+  background: linear-gradient(120deg, #0891b2, #22d3ee 45%, #f7b731 130%);
+  box-shadow: 0 10px 26px rgba(8, 145, 178, 0.45), inset 0 1px 0 rgba(255,255,255,0.35);
+}
+/* Bandeau métriques : prix et décision mis en valeur, doré/cyan */
+.dia-metrics { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.dia-metric-box { border-radius: 18px; padding: 12px 15px; }
+.dia-metric-label { color: #7dd3fc; letter-spacing: 1.1px; }
+.dia-metric-val { font-size: 17px; color: #f0f9ff; }
+.dia-metric-prix { border-color: rgba(103, 232, 249, 0.55); }
+.dia-metric-prix .dia-metric-val { font-size: 22px; color: #67e8f9; text-shadow: 0 0 16px rgba(103,232,249,0.5); }
+.dia-metric-decision {
+  border-color: rgba(247, 183, 49, 0.75);
+  background: linear-gradient(155deg, rgba(120, 72, 4, 0.42), rgba(20, 14, 2, 0.9) 65%);
+  box-shadow: inset 0 1px 0 rgba(253, 230, 138, 0.35), 0 0 26px rgba(247, 183, 49, 0.22);
+}
+.dia-metric-decision .dia-metric-val { font-size: 21px; letter-spacing: 1px; }
+/* Panneau décision / tendance daily */
+.dia-decision-panel { border-color: rgba(247, 183, 49, 0.55) !important; border-radius: 22px; }
+.dia-decision-panel .dia-price-tag { font-size: clamp(17px, 2.4vw, 24px); font-weight: 900; letter-spacing: 1.2px; }
+.dia-decision-raison { line-height: 1.55; font-size: 13px !important; color: #c9e7f7 !important; }
+.dia-sante-panel { border-radius: 22px; }
+/* Graphique type TradingView : cadre seulement, lignes intactes */
+.dia-of-panel {
+  border-radius: 22px; padding: 14px;
+  border: 1px solid rgba(103, 232, 249, 0.38);
+  box-shadow: inset 0 1px 0 rgba(165,243,252,0.16), 0 18px 44px rgba(0,0,0,0.55), 0 0 30px rgba(34,211,238,0.10);
+}
+.dia-of-svg { border-radius: 16px; border: 1px solid rgba(103, 232, 249, 0.20); }
+.dia-of-card, .dia-of-sub { border-radius: 16px; }
+/* Agents : capsules de verre arrondies, avatar humanoïde */
+.dia-agents-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+}
+.dia-agents-list { max-height: none; overflow: visible; }
+.dia-agent-capsule {
+  background: linear-gradient(160deg, rgba(15, 52, 96, 0.78), rgba(3, 14, 32, 0.92) 62%, rgba(2, 8, 20, 0.95));
+  border: 1px solid rgba(103, 232, 249, 0.30);
+  border-radius: 24px; padding: 13px;
+  box-shadow: inset 0 1px 0 rgba(165,243,252,0.16), inset 0 0 28px rgba(14,116,144,0.10), 0 12px 28px rgba(0,0,0,0.42);
+  display: flex; flex-direction: column; gap: 9px; min-width: 0;
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+.dia-agent-capsule:hover { border-color: rgba(247, 183, 49, 0.65); transform: translateY(-2px); }
+.dia-agent-capsule.dia-agent-ok { border-color: rgba(0, 230, 168, 0.45); }
+.dia-agent-capsule.dia-agent-veto, .dia-agent-capsule.dia-agent-error { border-color: rgba(255, 77, 109, 0.60); }
+.dia-agent-capsule-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.dia-agent-capsule-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dia-agent-avatar {
+  position: relative; flex-shrink: 0; width: 74px; height: 74px; border-radius: 50%;
+  padding: 3px; background: conic-gradient(from 210deg, var(--dia-anneau, #38bdf8), rgba(247,183,49,0.9), rgba(103,232,249,0.25), var(--dia-anneau, #38bdf8));
+  box-shadow: 0 0 20px rgba(34, 211, 238, 0.28), 0 10px 22px rgba(0,0,0,0.45);
+}
+.dia-agent-avatar svg { width: 100%; height: 100%; display: block; border-radius: 50%; }
+.dia-agent-avatar-statut {
+  position: absolute; right: 2px; bottom: 4px; width: 15px; height: 15px;
+  border-radius: 50%; border: 2px solid #04101f;
+}
+.dia-agent-name { font-size: 13.5px; white-space: normal; }
+.dia-agent-role { color: #8fc7e8; font-size: 11px; }
+.dia-agent-statut { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; }
+.dia-agent-rapport {
+  font-size: 11.5px; line-height: 1.5; color: #b9d9ee; overflow-wrap: anywhere;
+  background: rgba(2, 10, 24, 0.55); border: 1px solid rgba(103,232,249,0.14);
+  border-radius: 14px; padding: 9px 11px;
+}
+.dia-agent-heure { font-size: 10px; color: #6f9cc4; }
+.dia-agent-card { border-radius: 20px; }
+.dia-risk-item { color: #b9d9ee; }
+input[type="number"] { border-radius: 999px !important; }
+@media (max-width: 1100px) { .dia-agents-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) {
+  .dia-agents-grid { grid-template-columns: 1fr; }
+  .dia-agent-avatar { width: 64px; height: 64px; }
+  .dia-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dia-panel, .dia-of-panel { border-radius: 18px; padding: 11px; }
+}

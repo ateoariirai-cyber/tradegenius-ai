@@ -317,7 +317,7 @@ export default function RobotScreen({ symbol }) {
         {robot.lastAutoRun && <> — Dernier auto-refresh : {robot.lastAutoRun.toLocaleTimeString()}</>}
       </div>
 
-      <section className="dia-panel" style={{ marginBottom: 12, borderColor: santeOk ? "rgba(0,230,168,0.55)" : "rgba(255,77,109,0.65)" }}>
+      <section className="dia-panel dia-sante-panel" style={{ marginBottom: 12, borderColor: santeOk ? "rgba(0,230,168,0.55)" : "rgba(255,77,109,0.65)" }}>
         <div className="dia-panel-header">
           <span className="dia-panel-title">🩺 Santé du robot — {symbol}</span>
           <span className="dia-price-tag" style={{ color: santeOk ? "#00e6a8" : "#ff4d6d" }}>
@@ -337,7 +337,7 @@ export default function RobotScreen({ symbol }) {
       </section>
 
       <section
-        className="dia-panel"
+        className="dia-panel dia-decision-panel"
         style={{
           marginBottom: 12,
           borderColor: estOr && goldPaused ? "#f7b731" : "rgba(94,231,255,0.35)",
@@ -352,7 +352,7 @@ export default function RobotScreen({ symbol }) {
             {estOr && goldPaused ? "MARCHÉ FERMÉ" : info?.signal || "EN ATTENTE"}
           </span>
         </div>
-        <div style={{ fontSize: 12, color: "#9fc3e0" }}>
+        <div className="dia-decision-raison" style={{ fontSize: 12, color: "#9fc3e0" }}>
           {estOr && goldPaused
             ? "Or en pause : vendredi 11h00 (Polynésie française) → dimanche 14h00. Le robot BTC continue sur son écran."
             : !robotActif
@@ -394,9 +394,9 @@ export default function RobotScreen({ symbol }) {
 
       <section className="dia-metrics">
         <div className="dia-metric-box"><span className="dia-metric-label">Symbole</span><span className="dia-metric-val">{symbol}</span></div>
-        <div className="dia-metric-box"><span className="dia-metric-label">Prix</span><span className="dia-metric-val">{robot.livePrice ? robot.livePrice.toFixed(2) : "--"}</span></div>
+        <div className="dia-metric-box dia-metric-prix"><span className="dia-metric-label">Prix</span><span className="dia-metric-val">{robot.livePrice ? robot.livePrice.toFixed(2) : "--"}</span></div>
         <div className="dia-metric-box"><span className="dia-metric-label">Capital XM (commun)</span><span className="dia-metric-val">{xmBalance != null ? xmBalance.toFixed(2) : "--"}</span></div>
-        <div className="dia-metric-box">
+        <div className="dia-metric-box dia-metric-decision">
           <span className="dia-metric-label">Décision</span>
           <span className="dia-metric-val" style={{ color: robot.decision.veto ? "#ff4d6d" : "#5ee7ff" }}>{robot.decision.action}</span>
         </div>

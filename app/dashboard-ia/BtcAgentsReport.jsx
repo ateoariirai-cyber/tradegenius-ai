@@ -6,6 +6,7 @@
 
 import React from "react";
 import { useRobots } from "./robots-context";
+import AgentAvatar from "./AgentAvatar";
 
 const AGENTS_BTC = [
   { id: "btc_risk", step: "0️⃣", name: "Risk BTC", role: "Veto capital commun" },
@@ -28,21 +29,26 @@ export default function BtcAgentsReport() {
         <span className="dia-panel-title">🤖 Les 9 Agents BTC (séparés de l'Or)</span>
         <span className="dia-count-badge">{AGENTS_BTC.length}</span>
       </div>
-      <div className="dia-agents-list">
-        {AGENTS_BTC.map((agent) => {
+      <div className="dia-agents-grid">
+        {AGENTS_BTC.map((agent, i) => {
           const r = rapports[agent.id];
           const statut = r?.status || "idle";
           const couleur = statut === "ok" ? "#00e6a8" : statut === "veto" ? "#ff4d6d" : "#8a93a6";
           return (
-            <div key={agent.id} className="dia-agent-card">
-              <div className="dia-agent-head">
-                <span className="dia-agent-step">{agent.step}</span>
-                <span className="dia-agent-name">{agent.name}</span>
-                <span className="dia-dot" style={{ background: couleur, boxShadow: `0 0 8px ${couleur}` }} />
+            <article key={agent.id} className={`dia-agent-capsule dia-agent-${statut}`}>
+              <div className="dia-agent-capsule-head">
+                <AgentAvatar index={i} status={statut} label={agent.name} />
+                <div className="dia-agent-capsule-id">
+                  <div className="dia-agent-name">{agent.step} {agent.name}</div>
+                  <div className="dia-agent-role">{agent.role}</div>
+                  <div className="dia-agent-statut" style={{ color: couleur }}>
+                    <span className="dia-dot" style={{ background: couleur, boxShadow: `0 0 8px ${couleur}` }} />
+                    {statut}
+                  </div>
+                </div>
               </div>
-              <div className="dia-agent-role">{agent.role}</div>
-              <div className="dia-agent-msg">{r?.report || "Aucun rapport — lance le cycle BTC."}</div>
-            </div>
+              <div className="dia-agent-rapport">{r?.report || "Aucun rapport — lance le cycle BTC."}</div>
+            </article>
           );
         })}
       </div>

@@ -16,6 +16,7 @@ import { supabase } from "../../lib/supabase";
 import { useRobots, ROBOT_OR, ROBOT_BTC, ROBOT_SWITCH } from "./robots-context";
 import FullscreenButton from "./FullscreenButton";
 import EclairButton from "./EclairButton";
+import AgentAvatar from "./AgentAvatar";
 
 const AGENTS = [
   { id: "risk_guardian", step: "0️⃣", name: "Risk Guardian", role: "Veto absolu — peut bloquer les deux robots" },
@@ -222,18 +223,23 @@ export default function DashboardIA() {
           <span className="dia-panel-title">Les 9 Agents (Or uniquement)</span>
           <span className="dia-count-badge">{AGENTS.length}</span>
         </div>
-        <div className="dia-agents-list">
-          {AGENTS.map((agent) => {
+        <div className="dia-agents-grid">
+          {AGENTS.map((agent, i) => {
             const enabled = agentControls[agent.id] !== false;
             const dotColor = enabled ? "#00e6a8" : "#ff4d6d";
             return (
-              <div key={agent.id} className="dia-agent-card">
-                <div className="dia-agent-head">
-                  <span className="dia-agent-step">{agent.step}</span>
-                  <span className="dia-agent-name">{agent.name}</span>
-                  <span className="dia-dot" style={{ background: dotColor, boxShadow: `0 0 8px ${dotColor}` }} />
+              <div key={agent.id} className="dia-agent-capsule">
+                <div className="dia-agent-capsule-head">
+                  <AgentAvatar index={i} status={enabled ? "ok" : "error"} label={agent.name} />
+                  <div className="dia-agent-capsule-id">
+                    <div className="dia-agent-name">{agent.step} {agent.name}</div>
+                    <div className="dia-agent-role">{agent.role}</div>
+                    <div className="dia-agent-statut" style={{ color: dotColor }}>
+                      <span className="dia-dot" style={{ background: dotColor, boxShadow: `0 0 8px ${dotColor}` }} />
+                      {enabled ? "Actif" : "Arrêté"}
+                    </div>
+                  </div>
                 </div>
-                <div className="dia-agent-role">{agent.role}</div>
                 <div className="dia-agent-foot">
                   <span className="dia-agent-msg">{enabled ? "Actif" : "Arrêté"}</span>
                   <button
