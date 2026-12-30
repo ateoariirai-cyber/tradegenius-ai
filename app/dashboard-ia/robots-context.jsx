@@ -282,15 +282,22 @@ function reperageZonesH1(candles1h, prix, atrH1) {
       if (opposee) { ajouter("OB", sens, Number(o.low), Number(o.high), j); break; }
     }
   }
+  // Repères frais automatiques (30 décembre 2026, demande
+  // d'Ariirai) : à chaque cycle les nouveaux FVG/order blocks
+  // H1 passent devant ; les anciennes zones mitigées sont en
+  // retrait et masquées de l'affichage si des fraîches existent.
   const recentes = zones.filter((z) => z.ageHeures <= 72)
-    .sort((x, y) => x.distance - y.distance || x.ageHeures - y.ageHeures);
+    .sort((x, y) => Number(x.mitigee) - Number(y.mitigee) || x.distance - y.distance || x.ageHeures - y.ageHeures);
+  const fraiches = recentes.filter((z) => !z.mitigee);
+  const zonesAffichage = fraiches.length ? fraiches.slice(0, 3) : recentes.slice(0, 3);
   if (!recentes.length) {
     return { zones: [], texte: `Zones H1 : aucun order block ni FVG H1 repéré sur 72 h (FVG ≥ ${seuilFvg.toFixed(2)}, soit 0,1 x ATR H1 ${atr.toFixed(2)}), rien d'inventé` };
   }
   const decrire = (z) => `${z.type === "OB" ? "order block" : "FVG"} H1 ${z.sens} ${z.bas.toFixed(2)}–${z.haut.toFixed(2)}, il y a ${z.ageHeures} h${z.heure ? ` (${z.heure} Polynésie)` : ""}, ${z.mitigee ? "mitigée" : "non mitigée"}, ${z.distance === 0 ? "prix dedans" : `distance ${z.distance.toFixed(2)}`}`;
   return {
     zones: recentes,
-    texte: `Zones H1 les plus proches (repères, pas entrée directe ; FVG ≥ ${seuilFvg.toFixed(2)} = 0,1 x ATR H1) : ${recentes.slice(0, 3).map(decrire).join(" ; ")}`,
+    zonesAffichage,
+    texte: `Zones H1 fraîches d'abord, repères mis à jour à chaque cycle (H1 décide, M15 prépare, M5 exécute ; pas entrée directe ; FVG ≥ ${seuilFvg.toFixed(2)} = 0,1 x ATR H1) : ${zonesAffichage.map(decrire).join(" ; ")}${fraiches.length && recentes.length > fraiches.length ? ` ; ${recentes.length - fraiches.length} ancienne(s) zone(s) mitigée(s) en retrait` : ""}`,
   };
 }
 
@@ -772,9 +779,9 @@ export function RobotsProvider({ children }) {
         const heureSweep = bougieSweep?.time
           ? new Date(bougieSweep.time).toLocaleTimeString("fr-FR", { timeZone: "Pacific/Tahiti", hour: "2-digit", minute: "2-digit" })
           : null;
-        texteHunter = `Sweep de liquidité M5 : ${sweepHunter.signal === "BUY" ? "plus bas balayé, rebond haussier possible" : "plus haut balayé, repli baissier possible"} (candidat ${sweepHunter.signal} NON validé), niveau ${sweepHunter.level.toFixed(2)}, pénétration ${sweepHunter.penetration.toFixed(2)}, il y a ${sweepHunter.age} bougie(s)${heureSweep ? ` (${heureSweep} Polynésie)` : ""}, retour dans le range ${sweepHunter.reclaimConfirmed ? "confirmé" : "non confirmé"}. Observation seulement : décision inchangée.`;
+        texteHunter = `Nouveau sweep repéré (repères H1, point d'entrée M15, exécution M5) : ${sweepHunter.signal === "BUY" ? "plus bas balayé, rebond haussier possible" : "plus haut balayé, repli baissier possible"} (candidat ${sweepHunter.signal} NON validé), niveau ${sweepHunter.level.toFixed(2)}, pénétration ${sweepHunter.penetration.toFixed(2)}, il y a ${sweepHunter.age} bougie(s)${heureSweep ? ` (${heureSweep} Polynésie)` : ""}, retour dans le range ${sweepHunter.reclaimConfirmed ? "confirmé" : "non confirmé"}. Observation seulement : décision inchangée.`;
       } else {
-        texteHunter = `${sweepHunter.reason} (référence : extrême des 20 bougies M5 précédentes, dépassement ≥ 0,05 ATR, retour dedans, âge max 3 bougies). Observation seulement : décision inchangée.`;
+        texteHunter = `${sweepHunter.reason} (référence : extrême des 20 bougies d'exécution précédentes, dépassement ≥ 0,05 ATR, retour dedans, âge max 3 bougies ; repères H1, point d'entrée M15, exécution M5). Observation seulement : décision inchangée.`;
       }
       if (goldInfo.signal === "NO_TRADE") {
         const ict = evaluateIctGoldPetitTrade({ candlesM5, candlesM15, candles1h, price: priceData.price });
@@ -924,7 +931,7 @@ export function RobotsProvider({ children }) {
           pdhPdl: veilleOr.ok
             ? { pdh: veilleOr.pdh, pdl: veilleOr.pdl, milieu: veilleOr.milieu }
             : null,
-          zonesH1: (reperageH1.zones || []).slice(0, 3).map((z) => ({
+          zonesH1: (reperageH1.zonesAffichage || reperageH1.zones || []).slice(0, 3).map((z) => ({
             type: z.type, sens: z.sens, bas: z.bas, haut: z.haut, mitigee: z.mitigee,
           })),
           position: positionOuverteGraphique(signauxRef.current.XAUUSD),
@@ -966,9 +973,13 @@ export function RobotsProvider({ children }) {
         volume: flux.ok
           ? { status: volumeSniperOr.sniperSignal ? "ok" : "idle", report: `Volume Profile M5 (estimé — XM) : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc} | Absorption M15 (estimé — XM) : volume dernière bougie ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. Observation seulement : décision inchangée.` }
           : { status: "idle", report: `${flux.raison} | Absorption M15 (estimé — XM) : volume ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. Observation seulement : décision inchangée.` },
+        // Journal des presque-trades refusés (30 décembre 2026) :
+        // sans SQL nouveau, la dernière raison de refus complète
+        // est affichée ici et gardée dans l'historique des
+        // rapports d'agents existant.
         strategie: flux.ok
-          ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` }
-          : { status: "idle", report: `${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` },
+          ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}` }
+          : { status: "idle", report: `${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}` },
         market: { status: mtfOr.coherent || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte}.${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` },
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: sniperOr.report },
