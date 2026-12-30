@@ -179,6 +179,115 @@ function confirmationStructureM15(candlesM15, signal) {
   return { points: 0, texte: `structure M15 contraire : ${detail}, contre le ${signal} (signalé, pas de blocage ajouté)` };
 }
 
+// Repérage H1 order blocks + FVG (Or uniquement, validé par
+// Ariirai le 29 décembre 2026) : les zones H1 sont des REPÈRES
+// forts (direction et endroit), pas une entrée directe — elles
+// sont larges et un stop au-delà dépasserait vite le risque
+// maximum de 3 USD. Définitions honnêtes, sur bougies 1h fermées
+// déjà lues (200 par cycle) :
+// - FVG H1 : vrai trou entre les mèches de 3 bougies (BUY : bas
+//   de la 3e > haut de la 1re ; SELL inverse), avec taille
+//   minimale de 0,1 x ATR H1 pour écarter les trous minuscules
+//   (le FVG M5, lui, n'a pas de taille minimale). Zone = le trou.
+//   Mitigée/comblée si une bougie H1 suivante a traversé toute
+//   la zone (BUY : bas <= bas de zone ; SELL : haut >= haut).
+// - Order block H1 : bougie de displacement/cassure H1 (corps
+//   >= 0,5 x ATR H1 et clôture au-delà de l'extrême des 10
+//   bougies précédentes), zone = haut/bas complet de la dernière
+//   bougie de sens opposé dans les 5 bougies avant la cassure.
+//   Mitigée si une clôture H1 suivante passe au-delà du côté
+//   lointain de la zone (BUY : clôture < bas ; SELL : > haut).
+// Fenêtre : 120 dernières bougies H1 fermées, zones de 72 h max.
+// Confirmation : signal AMD/ICT M5 existant dont le prix
+// d'entrée est dans (ou touche) une zone H1 du même sens non
+// mitigée = +5 points plafonnés au score max de la stratégie,
+// comme la structure M15 et l'order flow. Zone contraire touchée
+// ou aucune zone : dit en clair, aucun nouveau blocage. Jamais
+// un déclencheur seul : sans signal AMD/ICT, seul l'affichage
+// des zones dans Market Intel a lieu. Observation d'abord, on
+// durcira seulement si le journal le justifie, avec Ariirai.
+function reperageZonesH1(candles1h, prix, atrH1) {
+  const bougies = (candles1h || []).filter((c) => {
+    if (!c || c.closed === false) return false;
+    const [open, high, low, close] = [c.open, c.high, c.low, c.close].map(Number);
+    return [open, high, low, close].every((x) => Number.isFinite(x) && x > 0)
+      && high >= Math.max(open, close, low)
+      && low <= Math.min(open, close, high);
+  }).slice(-120);
+  const atr = Number(atrH1);
+  if (bougies.length < 30 || !(atr > 0) || !(prix > 0)) {
+    return { zones: [], texte: "Zones H1 : données insuffisantes pour repérer order blocks/FVG H1 (moins de 30 bougies 1h fermées valides ou ATR H1 illisible), rien d'inventé" };
+  }
+  const seuilFvg = 0.1 * atr;
+  const zones = [];
+  const ajouter = (type, sens, bas, haut, index) => {
+    if (!(haut > bas)) return;
+    if (zones.some((z) => z.type === type && z.sens === sens && Math.abs(z.bas - bas) < 0.01 && Math.abs(z.haut - haut) < 0.01)) return;
+    let mitigee = false;
+    for (let j = index + 1; j < bougies.length; j++) {
+      const c = bougies[j];
+      if (type === "FVG") {
+        if (sens === "BUY" ? Number(c.low) <= bas : Number(c.high) >= haut) { mitigee = true; break; }
+      } else if (sens === "BUY" ? Number(c.close) < bas : Number(c.close) > haut) { mitigee = true; break; }
+    }
+    zones.push({
+      type, sens, bas, haut, mitigee,
+      ageHeures: bougies.length - 1 - index,
+      heure: heureTahiti(bougies[index]?.time),
+      distance: prix < bas ? bas - prix : prix > haut ? prix - haut : 0,
+    });
+  };
+  for (let i = 2; i < bougies.length; i++) {
+    const a = bougies[i - 2], c = bougies[i];
+    if (Number(c.low) > Number(a.high) && Number(c.low) - Number(a.high) >= seuilFvg) {
+      ajouter("FVG", "BUY", Number(a.high), Number(c.low), i);
+    } else if (Number(c.high) < Number(a.low) && Number(a.low) - Number(c.high) >= seuilFvg) {
+      ajouter("FVG", "SELL", Number(c.high), Number(a.low), i);
+    }
+  }
+  for (let i = 10; i < bougies.length; i++) {
+    const c = bougies[i];
+    const corps = Math.abs(Number(c.close) - Number(c.open));
+    if (corps < 0.5 * atr) continue;
+    const precedentes = bougies.slice(i - 10, i);
+    const sens = Number(c.close) > Math.max(...precedentes.map((x) => Number(x.high)))
+      ? "BUY"
+      : Number(c.close) < Math.min(...precedentes.map((x) => Number(x.low))) ? "SELL" : null;
+    if (!sens) continue;
+    for (let j = i - 1; j >= Math.max(0, i - 5); j--) {
+      const o = bougies[j];
+      const opposee = sens === "BUY" ? Number(o.close) < Number(o.open) : Number(o.close) > Number(o.open);
+      if (opposee) { ajouter("OB", sens, Number(o.low), Number(o.high), j); break; }
+    }
+  }
+  const recentes = zones.filter((z) => z.ageHeures <= 72)
+    .sort((x, y) => x.distance - y.distance || x.ageHeures - y.ageHeures);
+  if (!recentes.length) {
+    return { zones: [], texte: `Zones H1 : aucun order block ni FVG H1 repéré sur 72 h (FVG ≥ ${seuilFvg.toFixed(2)}, soit 0,1 x ATR H1 ${atr.toFixed(2)}), rien d'inventé` };
+  }
+  const decrire = (z) => `${z.type === "OB" ? "order block" : "FVG"} H1 ${z.sens} ${z.bas.toFixed(2)}–${z.haut.toFixed(2)}, il y a ${z.ageHeures} h${z.heure ? ` (${z.heure} Polynésie)` : ""}, ${z.mitigee ? "mitigée" : "non mitigée"}, ${z.distance === 0 ? "prix dedans" : `distance ${z.distance.toFixed(2)}`}`;
+  return {
+    zones: recentes,
+    texte: `Zones H1 les plus proches (repères, pas entrée directe ; FVG ≥ ${seuilFvg.toFixed(2)} = 0,1 x ATR H1) : ${recentes.slice(0, 3).map(decrire).join(" ; ")}`,
+  };
+}
+
+function confirmationZonesH1(reperage, signal, entree) {
+  if (signal !== "BUY" && signal !== "SELL") return { points: 0, texte: "" };
+  const prixEntree = Number(entree);
+  if (!(prixEntree > 0)) return { points: 0, texte: "zones H1 : prix d'entrée illisible, pas de renfort, rien d'inventé" };
+  const touchees = (reperage?.zones || []).filter((z) => !z.mitigee && prixEntree >= z.bas && prixEntree <= z.haut);
+  const memeSens = touchees.find((z) => z.sens === signal);
+  if (memeSens) {
+    return { points: 5, texte: `confirmation zone H1 : entrée M5 ${prixEntree.toFixed(2)} dans ${memeSens.type === "OB" ? "l'order block" : "le FVG"} H1 ${memeSens.sens} ${memeSens.bas.toFixed(2)}–${memeSens.haut.toFixed(2)} non mitigée, alignement daily→H1→M15→M5 (+5)` };
+  }
+  const contraire = touchees.find((z) => z.sens !== signal);
+  if (contraire) {
+    return { points: 0, texte: `zone H1 contraire : entrée M5 ${prixEntree.toFixed(2)} dans ${contraire.type === "OB" ? "l'order block" : "le FVG"} H1 ${contraire.sens} ${contraire.bas.toFixed(2)}–${contraire.haut.toFixed(2)} non mitigée, contre le ${signal} (signalé, pas de blocage ajouté)` };
+  }
+  return { points: 0, texte: `zones H1 : entrée M5 ${prixEntree.toFixed(2)} hors de toute zone H1 ${signal} non mitigée, pas de renfort, pas de blocage ajouté` };
+}
+
 function etatInitialRobot() {
   return {
     running: false,
@@ -600,6 +709,12 @@ export function RobotsProvider({ children }) {
         });
         return;
       }
+      // Repérage H1 order blocks + FVG (29 décembre 2026, validé
+      // par Ariirai) : zones H1 affichées dans Market Intel à
+      // chaque cycle, confirmation +5 plus bas si l'entrée M5 du
+      // signal AMD/ICT existant est dans une zone H1 du même sens
+      // non mitigée. Jamais un déclencheur seul, aucun blocage.
+      const reperageH1 = reperageZonesH1(candles1h, priceData.price, indicators?.atr14);
       // Stratégie principale Or : AMD (accumulation, manipulation,
       // distribution), sessions de Londres et New York.
       let goldInfo = evaluateAmdGold({
@@ -693,6 +808,24 @@ export function RobotsProvider({ children }) {
           ...goldInfo,
           score: goldInfo.score == null ? goldInfo.score : Math.min(goldInfo.score + structureM15.points, scoreMax),
           reason: `${goldInfo.reason} + ${structureM15.texte}${goldInfo.score == null && structureM15.points ? " (score absent : renfort non appliqué)" : ""}`,
+        };
+      }
+
+      // Confirmation zone H1 (29 décembre 2026, validée par
+      // Ariirai) : entrée M5 dans un order block/FVG H1 du même
+      // sens non mitigé = +5 plafonnés, comme la structure M15.
+      // Contraire ou hors zone : dit en clair, aucun blocage.
+      let texteZonesH1 = "";
+      let pointsZonesH1 = 0;
+      if (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") {
+        const zoneH1 = confirmationZonesH1(reperageH1, goldInfo.signal, goldInfo.entry ?? priceData.price);
+        pointsZonesH1 = zoneH1.points;
+        texteZonesH1 = zoneH1.texte;
+        const scoreMax = goldInfo.ictPetitTrade ? 100 : 125;
+        goldInfo = {
+          ...goldInfo,
+          score: goldInfo.score == null ? goldInfo.score : Math.min(goldInfo.score + zoneH1.points, scoreMax),
+          reason: `${goldInfo.reason} + ${zoneH1.texte}${goldInfo.score == null && zoneH1.points ? " (score absent : renfort non appliqué)" : ""}`,
         };
       }
 
@@ -794,7 +927,7 @@ export function RobotsProvider({ children }) {
         strategie: flux.ok
           ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` }
           : { status: "idle", report: `${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}` },
-        market: { status: mtfOr.coherent || pointsStructureM15 > 0 ? "ok" : "idle", report: `Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."}` },
+        market: { status: mtfOr.coherent || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte}.${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` },
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: sniperOr.report },
       });
