@@ -39,6 +39,7 @@ import { checkRiskGuardianVeto } from "../../lib/risk-engine";
 import { checkNews } from "../../lib/news-intelligence-agent";
 import { chargerProxyOr, texteProxyOr } from "../../lib/paxg-proxy";
 import { penalitePourSignal, textePenalite } from "../../lib/auto-correction";
+import { detectLiquiditySweep } from "../../lib/liquidity-hunter";
 
 export const ROBOT_OR = "XAUUSD";
 export const ROBOT_BTC = "BTCUSD";
@@ -511,6 +512,25 @@ export function RobotsProvider({ children }) {
       // 2026) : confirmation ICT Or uniquement, jamais déclencheur,
       // jamais sur le BTC. Niveaux affichés dans les rapports.
       const veilleOr = niveauxPdhPdl(candles1h);
+
+      // Liquidity Hunter branché pour de vrai (29 décembre 2026,
+      // validé par Ariirai) : son détecteur dédié tourne sur les
+      // bougies M5 fermées du cycle et son rapport dit le sweep
+      // réel (sens, niveau, âge, heure de Polynésie, pénétration)
+      // ou « aucun sweep ». RAPPORT SEULEMENT : aucun effet sur la
+      // décision, les scores ou les seuils. On observe d'abord ;
+      // confirmer ou bloquer se décidera plus tard avec Ariirai.
+      const sweepHunter = detectLiquiditySweep(candlesM5);
+      let texteHunter;
+      if (sweepHunter.signal) {
+        const bougieSweep = candlesM5[candlesM5.length - 1 - sweepHunter.age];
+        const heureSweep = bougieSweep?.time
+          ? new Date(bougieSweep.time).toLocaleTimeString("fr-FR", { timeZone: "Pacific/Tahiti", hour: "2-digit", minute: "2-digit" })
+          : null;
+        texteHunter = `Sweep de liquidité M5 : ${sweepHunter.signal === "BUY" ? "plus bas balayé, rebond haussier possible" : "plus haut balayé, repli baissier possible"} (candidat ${sweepHunter.signal} NON validé), niveau ${sweepHunter.level.toFixed(2)}, pénétration ${sweepHunter.penetration.toFixed(2)}, il y a ${sweepHunter.age} bougie(s)${heureSweep ? ` (${heureSweep} Polynésie)` : ""}, retour dans le range ${sweepHunter.reclaimConfirmed ? "confirmé" : "non confirmé"}. Observation seulement : décision inchangée.`;
+      } else {
+        texteHunter = `${sweepHunter.reason} (référence : extrême des 20 bougies M5 précédentes, dépassement ≥ 0,05 ATR, retour dedans, âge max 3 bougies). Observation seulement : décision inchangée.`;
+      }
       if (goldInfo.signal === "NO_TRADE") {
         const ict = evaluateIctGoldPetitTrade({ candlesM5, candlesM15, candles1h, price: priceData.price });
         if (ict.signal === "BUY" || ict.signal === "SELL") {
@@ -629,7 +649,7 @@ export function RobotsProvider({ children }) {
         risk: { status: risque.approved ? "ok" : "veto", report: texteCorrectionOr ? `${risque.reason} | ${texteCorrectionOr}` : risque.reason },
         data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}` },
         news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: news.reason },
-        liquidity: { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `${goldInfo.reason} | ${veilleOr.texte}` },
+        liquidity: { status: sweepHunter.signal ? "ok" : "idle", report: `${texteHunter} | ${veilleOr.texte}` },
         volume: flux.ok
           ? { status: "ok", report: `Volume Profile M5 (estimé — XM) : POC ${flux.poc}, Value Area ${flux.vaLow}→${flux.vaHigh}, prix ${flux.positionVA} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc}` }
           : { status: "idle", report: flux.raison },
