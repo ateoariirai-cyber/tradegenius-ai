@@ -33,7 +33,7 @@ import { fetchMarketPrice, fetchHistoricalData } from "../../lib/data-engine";
 import { calculateAllIndicators } from "../../lib/indicators-engine";
 import { evaluateBtcTrend } from "../../lib/btc-trend-strategy";
 import { fetchXauPrice, fetchXauHistorical } from "../../lib/xau-data";
-import { evaluateAmdGold, evaluateIctGoldPetitTrade, niveauxPdhPdl } from "../../lib/amd-strategy";
+import { evaluateAmdGold, evaluateIctGoldPetitTrade, niveauxPdhPdl, tendanceDailyOr } from "../../lib/amd-strategy";
 import { analyserOrderFlowProfile, fluxConfirmeSignal, confirmationOrderFlowRenforcee } from "../../lib/orderflow-profile";
 import { checkRiskGuardianVeto } from "../../lib/risk-engine";
 import { checkNews } from "../../lib/news-intelligence-agent";
@@ -228,7 +228,7 @@ function confirmationStructureM15(candlesM15, signal) {
 // un déclencheur seul : sans signal AMD/ICT, seul l'affichage
 // des zones dans Market Intel a lieu. Observation d'abord, on
 // durcira seulement si le journal le justifie, avec Ariirai.
-function reperageZonesH1(candles1h, prix, atrH1) {
+function reperageZonesH1(candles1h, prix, atrH1, sensAutorise = null) {
   const bougies = (candles1h || []).filter((c) => {
     if (!c || c.closed === false) return false;
     const [open, high, low, close] = [c.open, c.high, c.low, c.close].map(Number);
@@ -286,8 +286,12 @@ function reperageZonesH1(candles1h, prix, atrH1) {
   // d'Ariirai) : à chaque cycle les nouveaux FVG/order blocks
   // H1 passent devant ; les anciennes zones mitigées sont en
   // retrait et masquées de l'affichage si des fraîches existent.
+  // Sens retenu par la tendance daily (30 décembre 2026) : les
+  // zones H1 fraîches du sens autorisé passent devant.
   const recentes = zones.filter((z) => z.ageHeures <= 72)
-    .sort((x, y) => Number(x.mitigee) - Number(y.mitigee) || x.distance - y.distance || x.ageHeures - y.ageHeures);
+    .sort((x, y) => Number(x.mitigee) - Number(y.mitigee)
+      || Number(sensAutorise && x.sens !== sensAutorise) - Number(sensAutorise && y.sens !== sensAutorise)
+      || x.distance - y.distance || x.ageHeures - y.ageHeures);
   const fraiches = recentes.filter((z) => !z.mitigee);
   const zonesAffichage = fraiches.length ? fraiches.slice(0, 3) : recentes.slice(0, 3);
   if (!recentes.length) {
@@ -297,7 +301,7 @@ function reperageZonesH1(candles1h, prix, atrH1) {
   return {
     zones: recentes,
     zonesAffichage,
-    texte: `Zones H1 fraîches d'abord, repères mis à jour à chaque cycle (H1 décide, M15 prépare, M5 exécute ; pas entrée directe ; FVG ≥ ${seuilFvg.toFixed(2)} = 0,1 x ATR H1) : ${zonesAffichage.map(decrire).join(" ; ")}${fraiches.length && recentes.length > fraiches.length ? ` ; ${recentes.length - fraiches.length} ancienne(s) zone(s) mitigée(s) en retrait` : ""}`,
+    texte: `Zones H1 fraîches d'abord, repères mis à jour à chaque cycle (daily décide, H1 repère, M15 prépare, M5 exécute ; sens retenu par le daily : ${sensAutorise ? `${sensAutorise} seulement` : "neutre, aucun sens imposé"} ; pas entrée directe ; FVG ≥ ${seuilFvg.toFixed(2)} = 0,1 x ATR H1) : ${zonesAffichage.map(decrire).join(" ; ")}${fraiches.length && recentes.length > fraiches.length ? ` ; ${recentes.length - fraiches.length} ancienne(s) zone(s) mitigée(s) en retrait` : ""}`,
   };
 }
 
@@ -738,12 +742,27 @@ export function RobotsProvider({ children }) {
         });
         return;
       }
+      // Hiérarchie validée par Ariirai le 30 décembre 2026 :
+      // 1. daily confirme la tendance (sens autorisé), 2. H1
+      // repère liquidité/FVG/order blocks valides dans ce sens,
+      // 3. M15 prépare les points d'entrée, 4. M5 exécute
+      // seulement. Tendance neutre = aucun blocage ajouté.
+      const veilleOr = niveauxPdhPdl(candles1h);
+      const tendanceDaily = tendanceDailyOr(veilleOr, priceData.price);
+      const appliquerTendanceDaily = (info) => {
+        if (!tendanceDaily.sensAutorise || (info.signal !== "BUY" && info.signal !== "SELL")
+          || info.signal === tendanceDaily.sensAutorise) return info;
+        return {
+          ...info, signal: "NO_TRADE", entry: null, sl: null, tp: null,
+          reason: `Signal ${info.signal} refusé par la tendance daily : ${tendanceDaily.texte} Sens refusé : ${info.signal}, prix ${priceData.price.toFixed(2)}. Setup vu mais non tradé : ${info.reason}`,
+        };
+      };
       // Repérage H1 order blocks + FVG (29 décembre 2026, validé
       // par Ariirai) : zones H1 affichées dans Market Intel à
       // chaque cycle, confirmation +5 plus bas si l'entrée M5 du
       // signal AMD/ICT existant est dans une zone H1 du même sens
       // non mitigée. Jamais un déclencheur seul, aucun blocage.
-      const reperageH1 = reperageZonesH1(candles1h, priceData.price, indicators?.atr14);
+      const reperageH1 = reperageZonesH1(candles1h, priceData.price, indicators?.atr14, tendanceDaily.sensAutorise);
       // Stratégie principale Or : AMD (accumulation, manipulation,
       // distribution), sessions de Londres et New York.
       let goldInfo = evaluateAmdGold({
@@ -763,7 +782,9 @@ export function RobotsProvider({ children }) {
       // PDH/PDL/50 % de la bougie daily de la veille (29 décembre
       // 2026) : confirmation ICT Or uniquement, jamais déclencheur,
       // jamais sur le BTC. Niveaux affichés dans les rapports.
-      const veilleOr = niveauxPdhPdl(candles1h);
+      // veilleOr et tendanceDaily sont calculés plus haut, avant
+      // le repérage H1, selon la hiérarchie daily → H1 → M15 → M5.
+      goldInfo = appliquerTendanceDaily(goldInfo);
 
       // Liquidity Hunter branché pour de vrai (29 décembre 2026,
       // validé par Ariirai) : son détecteur dédié tourne sur les
@@ -784,13 +805,21 @@ export function RobotsProvider({ children }) {
         texteHunter = `${sweepHunter.reason} (référence : extrême des 20 bougies d'exécution précédentes, dépassement ≥ 0,05 ATR, retour dedans, âge max 3 bougies ; repères H1, point d'entrée M15, exécution M5). Observation seulement : décision inchangée.`;
       }
       if (goldInfo.signal === "NO_TRADE") {
-        const ict = evaluateIctGoldPetitTrade({ candlesM5, candlesM15, candles1h, price: priceData.price });
+        const ict = appliquerTendanceDaily(
+          evaluateIctGoldPetitTrade({ candlesM5, candlesM15, candles1h, price: priceData.price }),
+        );
         if (ict.signal === "BUY" || ict.signal === "SELL") {
           goldInfo = ict;
         } else {
           goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${ict.reason}` };
         }
       }
+      // Tendance daily affichée à chaque cycle dans la raison de
+      // décision (sauf si elle y est déjà, cas du refus daily).
+      if (!goldInfo.reason.includes("Tendance daily")) {
+        goldInfo = { ...goldInfo, reason: `${tendanceDaily.texte} | ${goldInfo.reason}` };
+      }
+      goldInfo = { ...goldInfo, tendanceDaily };
 
       // Order Flow + Volume Profile : analyse propre, prise en compte
       // par le robot. Un flux franchement contraire bloque le signal.
@@ -980,7 +1009,7 @@ export function RobotsProvider({ children }) {
         strategie: flux.ok
           ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}` }
           : { status: "idle", report: `${flux.raison} | ${texteProxyOr(proxyOr)} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}` },
-        market: { status: mtfOr.coherent || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte}.${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` },
+        market: { status: mtfOr.coherent || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte}.${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` },
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: sniperOr.report },
       });
