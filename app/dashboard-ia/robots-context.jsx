@@ -38,6 +38,7 @@ import { analyserOrderFlowProfile, fluxConfirmeSignal, confirmationOrderFlowRenf
 import { checkRiskGuardianVeto } from "../../lib/risk-engine";
 import { checkNews } from "../../lib/news-intelligence-agent";
 import { chargerProxyOr, texteProxyOr } from "../../lib/paxg-proxy";
+import { penalitePourSignal, textePenalite } from "../../lib/auto-correction";
 
 export const ROBOT_OR = "XAUUSD";
 export const ROBOT_BTC = "BTCUSD";
@@ -127,6 +128,9 @@ export function RobotsProvider({ children }) {
   // Mémoire des rapports : dernier rapport écrit en base par
   // symbole + agent, pour n'écrire que si ça change (ou 1 fois/min).
   const dernierRapportEcritRef = useRef({});
+  // Signaux lus en base, par symbole : servent à l'auto-correction
+  // (pénalité de seuil après une perte du même motif, 2026-12-29).
+  const signauxRef = useRef({ XAUUSD: [], BTCUSD: [] });
   // AMD : un seul trade par session (Londres puis New York).
   const amdSessionRef = useRef(null);
   const ictJourRef = useRef({ date: null, count: 0 });
@@ -170,6 +174,7 @@ export function RobotsProvider({ children }) {
     if (error) {
       patchRobot(symbol, { signauxError: error.message });
     } else {
+      signauxRef.current[symbol] = data || [];
       patchRobot(symbol, { signauxError: "", signaux: data || [] });
     }
     const compter = async (typeSignal) => {
@@ -567,8 +572,37 @@ export function RobotsProvider({ children }) {
       }
 
       // Veto commun réel : Risk Guardian vérifie solde et pertes.
+      // Prioritaire et inchangé : arrêt après 2 pertes, reprise >= 80 %.
       const scorePctOr = goldInfo.score == null ? null : goldInfo.ictPetitTrade ? goldInfo.score : (goldInfo.score / 125) * 100;
       const risque = await vetoRisque(scorePctOr);
+
+      // Auto-correction encadrée (2026-12-29, demande d'Ariirai) :
+      // après une perte fermée, le même motif (symbole + stratégie +
+      // sens + session Tahiti) doit passer un seuil relevé de +5
+      // points pendant 24 h (+10 après 2 pertes, plafond +15 ; un
+      // gain du motif efface la pénalité, jamais de bonus). Signaux
+      // robot uniquement : la prise manuelle n'est jamais bloquée.
+      let texteCorrectionOr = "";
+      if (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") {
+        const strategieOr = goldInfo.ictPetitTrade ? "ICT GOLD PETIT TRADE" : "AMD + ICT GOLD";
+        const seuilBaseOr = goldInfo.ictPetitTrade ? 70 : 68; // ICT 70/100, AMD 85/125
+        const penaliteOr = penalitePourSignal(signauxRef.current.XAUUSD, {
+          symbol: "XAUUSD", strategy: strategieOr, sens: goldInfo.signal,
+        });
+        if (penaliteOr) {
+          texteCorrectionOr = textePenalite(penaliteOr);
+          if (scorePctOr == null || scorePctOr < seuilBaseOr + penaliteOr.points) {
+            goldInfo = {
+              ...goldInfo,
+              signal: "NO_TRADE",
+              entry: null, sl: null, tp: null,
+              reason: `Signal bloqué par l'${texteCorrectionOr} : score ${scorePctOr == null ? "inconnu" : `${Math.round(scorePctOr)} %`} sous le seuil relevé ${seuilBaseOr + penaliteOr.points} % (base ${seuilBaseOr} %). Le robot corrige son erreur : même motif, exigence plus haute.`,
+            };
+          } else {
+            goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${texteCorrectionOr} : seuil relevé ${seuilBaseOr + penaliteOr.points} % franchi par le score ${Math.round(scorePctOr)} %.` };
+          }
+        }
+      }
       const veto = !risque.approved || goldInfo.signal === "NO_TRADE";
 
       patchRobot(ROBOT_OR, {
@@ -588,7 +622,7 @@ export function RobotsProvider({ children }) {
       });
 
       await ecrireRapportsAgents("XAUUSD", {
-        risk: { status: risque.approved ? "ok" : "veto", report: risque.reason },
+        risk: { status: risque.approved ? "ok" : "veto", report: texteCorrectionOr ? `${risque.reason} | ${texteCorrectionOr}` : risque.reason },
         data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}` },
         news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: news.reason },
         liquidity: { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `${goldInfo.reason} | ${veilleOr.texte}` },
@@ -683,10 +717,34 @@ export function RobotsProvider({ children }) {
         btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${newsBtc.reason}` };
       }
       const risque = await vetoRisque(btcInfo.score ?? null);
+      // Auto-correction encadrée (2026-12-29) : même règle que l'Or,
+      // motif BTC + stratégie + sens + session Tahiti, seuil de base
+      // 70/100 relevé de +5 points par perte du motif sur 24 h
+      // (plafond +15, gain = pénalité effacée sans bonus). Risk
+      // Guardian reste prioritaire ; le manuel n'est jamais bloqué.
+      let texteCorrectionBtc = "";
+      if (btcInfo.signal === "BUY" || btcInfo.signal === "SELL") {
+        const penaliteBtc = penalitePourSignal(signauxRef.current.BTCUSD, {
+          symbol: "BTCUSD", strategy: "BTC TENDANCE CASSURE RETEST", sens: btcInfo.signal,
+        });
+        if (penaliteBtc) {
+          texteCorrectionBtc = textePenalite(penaliteBtc);
+          if (btcInfo.score == null || btcInfo.score < 70 + penaliteBtc.points) {
+            btcInfo = {
+              ...btcInfo,
+              signal: "NO_TRADE",
+              entry: null, sl: null, tp: null,
+              reason: `Signal bloqué par l'${texteCorrectionBtc} : score ${btcInfo.score == null ? "inconnu" : `${btcInfo.score}/100`} sous le seuil relevé ${70 + penaliteBtc.points}/100 (base 70/100). Le robot corrige son erreur : même motif, exigence plus haute.`,
+            };
+          } else {
+            btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${texteCorrectionBtc} : seuil relevé ${70 + penaliteBtc.points}/100 franchi par le score ${btcInfo.score}/100.` };
+          }
+        }
+      }
       const veto = !risque.approved || newsBtc.blocked || btcInfo.signal === "NO_TRADE";
       const phase = btcInfo.phase || "--";
       ecrireRapportsBtc({
-        risk: { status: risque.approved ? "ok" : "veto", report: risque.reason },
+        risk: { status: risque.approved ? "ok" : "veto", report: texteCorrectionBtc ? `${risque.reason} | ${texteCorrectionBtc}` : risque.reason },
         data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}` },
         news: { status: newsBtc.blocked ? "veto" : newsBtc.calendarConnected ? "ok" : "idle", report: newsBtc.reason },
         regime: { status: btcInfo.regime && btcInfo.regime !== "NEUTRE" ? "ok" : "idle", report: `Régime H4 ${btcInfo.regime ? btcInfo.regime.toLowerCase() : "--"} : ${btcInfo.regime === "HAUSSIER" ? "achats seulement" : btcInfo.regime === "BAISSIER" ? "ventes seulement" : "pas de tendance, pas de trade"}.` },

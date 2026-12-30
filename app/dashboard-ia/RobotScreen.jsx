@@ -14,6 +14,7 @@ import BtcAgentsReport from "./BtcAgentsReport";
 import OrderFlowChart from "./OrderFlowChart";
 import FullscreenButton from "./FullscreenButton";
 import EclairButton from "./EclairButton";
+import { calculerPenalites, textePenalite } from "../../lib/auto-correction";
 
 const LIBELLES = {
   XAUUSD: {
@@ -52,9 +53,12 @@ function resultatSignal(s) {
   return v == null || v === "" ? null : `${Number(v) >= 0 ? "+" : ""}${v} USD`;
 }
 
-// Bilan discipline (2026-12-29) : affichage seulement, aucune décision
-// automatique. Lit les trades fermés avec pnl enregistré en base ;
-// les signaux sans pnl sont exclus des statistiques et comptés à part.
+// Bilan discipline (2026-12-29) : lit les trades fermés avec pnl
+// enregistré en base ; les signaux sans pnl sont exclus des
+// statistiques et comptés à part. Depuis l'auto-correction
+// encadrée (2026-12-29), le bilan affiche aussi les pénalités de
+// seuil actives : après une perte, le même motif doit passer un
+// seuil relevé pendant 24 h (voir lib/auto-correction.js).
 function pnlSignal(s) {
   const v = s.pnl ?? s.resultat ?? s.profit ?? null;
   if (v == null || v === "") return null;
@@ -393,6 +397,7 @@ export default function RobotScreen({ symbol }) {
               .filter((t) => t.pnl != null);
             const sansResultat = robot.signaux.length - fermes.length;
             const st = statsTrades(fermes);
+            const penalitesActives = [...calculerPenalites(robot.signaux).values()];
             return (
               <div className="dia-panel">
                 <div className="dia-panel-header">
@@ -401,8 +406,8 @@ export default function RobotScreen({ symbol }) {
                 </div>
                 <div className="dia-agent-msg">
                   {fermes.length < 10
-                    ? `Pas encore assez de trades pour conclure : ${fermes.length} trade(s) fermé(s) avec résultat enregistré sur les ${robot.signaux.length} signaux lus. On laisse la mémoire se remplir avant d'ajuster les seuils.`
-                    : "Bilan lu dans la mémoire du robot, pour ajuster les seuils sur des preuves. Affichage seulement : aucune décision automatique n'est modifiée."}
+                    ? `Pas encore assez de trades pour conclure : ${fermes.length} trade(s) fermé(s) avec résultat enregistré sur les ${robot.signaux.length} signaux lus. L'auto-correction, elle, agit dès la première perte : même motif, seuil relevé pendant 24 h.`
+                    : "Bilan lu dans la mémoire du robot. Auto-correction active : après une perte, le même motif doit passer un seuil relevé pendant 24 h ; un gain du motif efface la pénalité, sans bonus."}
                 </div>
                 <div className="dia-risk-list" style={{ marginTop: 8 }}>
                   <div className="dia-risk-item"><span>{ligneStats(symbol, st)}</span></div>
@@ -416,8 +421,15 @@ export default function RobotScreen({ symbol }) {
                     <div key={label} className="dia-risk-item"><span>{ligneStats(label, statsTrades(trades))}</span></div>
                   ))}
                 </div>
+                <div className="dia-risk-list" style={{ marginTop: 8 }}>
+                  {penalitesActives.length === 0 ? (
+                    <div className="dia-risk-item"><span>🔧 Auto-correction : aucune correction active.</span></div>
+                  ) : penalitesActives.map((p) => (
+                    <div key={p.cle} className="dia-risk-item"><span>🔧 {textePenalite(p)}.</span></div>
+                  ))}
+                </div>
                 <div className="dia-agent-msg" style={{ marginTop: 8 }}>
-                  {sansResultat} signal(aux) sans résultat enregistré, exclus des statistiques. Sessions selon l'heure de création en heure de Polynésie.
+                  {sansResultat} signal(aux) sans résultat enregistré, exclus des statistiques et sans pénalité. Sessions selon l'heure de création en heure de Polynésie. La prise manuelle n'est jamais bloquée par l'auto-correction.
                 </div>
               </div>
             );
