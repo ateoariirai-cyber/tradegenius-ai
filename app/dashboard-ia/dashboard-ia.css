@@ -745,40 +745,43 @@ input[type="number"] { border-radius: 999px !important; }
 }
 
 /* Prise manuelle BTC SUR le graphique, comme TradingView, en
-   petit (demandé par Ariirai, 30 décembre 2026) : petits
-   boutons BUY/SELL compacts en surimpression en haut à gauche
-   du graphique BTC, discrets, sans cacher les bougies ni les
-   lignes ; zoom/déplacement/Direct/timeframes inchangés
-   (la surimpression ne capte que ses propres clics).
-   Confirmation obligatoire et SL/TP automatiques inchangés,
-   manuel jamais bloqué, risque 3 $. Le grand panneau au-dessus
-   du graphique BTC disparaît : pas de doublon. Page Or
-   inchangée, stratégies/agents/design inchangés. */
+   tout petit (demandé par Ariirai, 30 décembre 2026) : petits
+   boutons BUY/SELL compacts en surimpression en bas à droite
+   du graphique BTC, là où il a montré le curseur main sous le
+   Volume Profile, pour libérer le haut du graphique et ne pas
+   gêner les bougies ni les lignes ; zoom/déplacement/Direct/
+   timeframes inchangés (la surimpression ne capte que ses
+   propres clics). Confirmation obligatoire et SL/TP
+   automatiques inchangés, manuel jamais bloqué, risque 3 $.
+   Le grand panneau au-dessus du graphique BTC disparaît : pas
+   de doublon. Page Or inchangée, stratégies/agents/design
+   inchangés. */
 .dia-of-chart-wrap { position: relative; }
 .dia-manuel-overlay {
-  position: absolute; top: 8px; left: 8px; z-index: 5;
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
-  max-width: min(430px, calc(100% - 16px));
-  padding: 5px 8px; border-radius: 10px;
+  position: absolute; right: 8px; bottom: 8px; z-index: 5;
+  display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: flex-end; gap: 4px;
+  max-width: min(360px, calc(100% - 16px));
+  padding: 3px 6px; border-radius: 8px;
   background: rgba(2, 12, 28, 0.78);
   border: 1px solid rgba(94, 231, 255, 0.35);
   backdrop-filter: blur(3px);
-  font-size: 11px; color: #dceeff;
+  font-size: 10px; color: #dceeff;
 }
 .dia-manuel-overlay-titre { font-weight: 700; white-space: nowrap; }
 .dia-manuel-overlay-confirm {
-  display: inline-flex; align-items: center; gap: 4px;
+  display: inline-flex; align-items: center; gap: 3px;
   white-space: nowrap; cursor: pointer;
 }
 .dia-manuel-overlay-btn {
-  border: 0; border-radius: 7px; cursor: pointer;
-  padding: 4px 12px; font-size: 11px; font-weight: 800; color: #fff;
+  border: 0; border-radius: 6px; cursor: pointer;
+  padding: 3px 9px; font-size: 10px; font-weight: 800; color: #fff;
 }
 .dia-manuel-overlay-buy { background: linear-gradient(90deg, #00b894, #00e6a8); }
 .dia-manuel-overlay-sell { background: linear-gradient(90deg, #c92a52, #ff4d6d); }
 .dia-manuel-overlay-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.dia-manuel-overlay-note { color: #9fc3e0; white-space: nowrap; }
-.dia-manuel-overlay-msg { flex-basis: 100%; color: #9fc3e0; font-size: 10.5px; }
+.dia-manuel-overlay-note { color: #9fc3e0; white-space: nowrap; font-size: 9.5px; }
+.dia-manuel-overlay-msg { flex-basis: 100%; color: #9fc3e0; font-size: 9.5px; text-align: right; }
 @media (min-width: 1100px) {
   .dia-btc-root .dia-of-panel { grid-column: 1; grid-row: 7; }
   .dia-btc-root .dia-agents-panel { grid-column: 2; grid-row: 7; }
