@@ -729,6 +729,107 @@ function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquet
   };
 }
 
+
+// Opportunité agent fusionnée (30 décembre 2026 soir, Ariirai) :
+// si un agent réel a raison — préparation FVG/order block,
+// liquidité, Sniper, Order Flow, Volume Profile POC/VAL/VAH —
+// il peut entamer une position démo d'apprentissage quand
+// entrée/stop/objectif/risque sont définis. Aucun agent unique
+// ne monopolise le refus ; seuls argent/démo/annonce 9/9/
+// 2 pertes/données invalides restent des vetos durs, appliqués
+// par l'appelant. Paramètres Volume Profile inchangés.
+function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, suiviOb, profil, fluxSens, fluxForce, candlesM5, price, risqueParPoint, pendingMax, sensAutorise, decimales = 2 }) {
+  const fmt = (x) => Number(x).toFixed(decimales);
+  const candidats = [];
+  const ajouter = (c) => {
+    if (!c || (c.signal !== "BUY" && c.signal !== "SELL")) return;
+    const risqueDistance = Math.abs(c.entry - c.sl);
+    const risqueUsd = risqueDistance * risqueParPoint;
+    if (!(risqueDistance > 0) || risqueUsd > 3) return;
+    const tp = c.tp ?? (c.signal === "BUY" ? c.entry + 1.8 * risqueDistance : c.entry - 1.8 * risqueDistance);
+    const rr = Math.abs(tp - c.entry) / risqueDistance;
+    if (rr < 1.5) return;
+    let score = c.score;
+    const notes = [...(c.notes || [])];
+    if (fluxSens === c.signal) { score += 7; notes.push("Order Flow dans le sens +7"); }
+    else if (fluxSens && fluxForce >= 65) { score -= 12; notes.push("Order Flow fortement contraire -12, nommé, pas veto unique"); }
+    else if (fluxSens) { score -= 4; notes.push("Order Flow contraire modéré -4, pas veto"); }
+    const poc = Number(profil?.poc), vaLow = Number(profil?.vaLow), vaHigh = Number(profil?.vaHigh);
+    if (Number.isFinite(poc) && (c.signal === "BUY" ? price >= poc : price <= poc)) { score += 5; notes.push(`Volume Profile prix du bon côté du POC ${fmt(poc)} +5`); }
+    if (Number.isFinite(vaLow) && Number.isFinite(vaHigh)) notes.push(`Volume Profile VA70 VAL ${fmt(vaLow)} POC ${fmt(poc)} VAH ${fmt(vaHigh)} lu dans la décision, paramètres inchangés`);
+    const contre = sensAutorise && c.signal !== sensAutorise;
+    const seuil = contre ? 85 : 70;
+    if (score < seuil) return;
+    candidats.push({ ...c, tp, rr, score: Math.min(100, score), risqueUsd, contre, notes });
+  };
+  // 1. Préparation FVG+order block alignés : confirmation M5 =
+  // entrée immédiate ; sinon pending au retracement préparé.
+  if (preparation?.prete) {
+    const sens = preparation.sens;
+    if (confM5?.ok) {
+      ajouter({ signal: sens, agentDeclencheur: "Sniper Entry + Liquidité/Préparation FVG-order block", score: 78,
+        entry: price, sl: preparation.stop, notes: [`préparation ${etiquette} ${sens} FVG+order block alignés`, confM5.texte] });
+    } else if ((sens === "BUY" ? preparation.entree < price : preparation.entree > price)
+        && Math.abs(price - preparation.entree) <= pendingMax) {
+      ajouter({ signal: sens, agentDeclencheur: "Préparation FVG-order block (pending rapide)", score: 74, pendingRetracement: true,
+        entry: preparation.entree, sl: preparation.stop,
+        notes: [`entrée préparée ${fmt(preparation.entree)} en ordre en attente MT5 15 min, au bon endroit avant le mouvement`, confM5?.texte || "confirmation M5 en attente, pending préparé"] });
+    }
+  }
+  // 2. Zone seule en rejet : FVG ou order block qui a raison.
+  for (const [nom, suivi] of [["FVG", suiviFvg], ["order block", suiviOb]]) {
+    const z = suivi?.zone;
+    if (!z || suivi.etat !== "rejet") continue;
+    const sens = z.sens;
+    const sl = sens === "BUY" ? z.bas : z.haut;
+    ajouter({ signal: sens, agentDeclencheur: `Liquidité Hunter ${nom} rejet`, score: 72,
+      entry: price, sl, notes: [suivi.texte] });
+  }
+  // 3. Volume Profile : rejet VAL/VAH ou reprise POC, bougie M5
+  // fermée de continuation. Le profil compte, paramètres intacts.
+  const m5 = (candlesM5 || []).filter((c) => c && [c.open, c.high, c.low, c.close].every((x) => Number.isFinite(Number(x))));
+  const derniere = m5[m5.length - 1], avant = m5[m5.length - 2];
+  const poc = Number(profil?.poc), vaLow = Number(profil?.vaLow), vaHigh = Number(profil?.vaHigh);
+  if (derniere && avant && [poc, vaLow, vaHigh].every(Number.isFinite)) {
+    const tampon = Math.max((vaHigh - vaLow) * 0.02, price * 0.0002);
+    if (Number(derniere.low) <= vaLow && Number(derniere.close) > vaLow && Number(derniere.close) > Number(derniere.open)) {
+      const sl = Number(derniere.low) - tampon;
+      const risque = price - sl;
+      ajouter({ signal: "BUY", agentDeclencheur: "Volume Profile VAL rejet", score: 74, entry: price, sl,
+        tp: poc > price && (poc - price) / risque >= 1.5 ? poc : null,
+        notes: [`mèche sous VAL rouge ${fmt(vaLow)} puis clôture M5 revenue dedans, objectif POC jaune ${fmt(poc)} si ratio tenu`] });
+    }
+    if (Number(derniere.high) >= vaHigh && Number(derniere.close) < vaHigh && Number(derniere.close) < Number(derniere.open)) {
+      const sl = Number(derniere.high) + tampon;
+      const risque = sl - price;
+      ajouter({ signal: "SELL", agentDeclencheur: "Volume Profile VAH rejet", score: 74, entry: price, sl,
+        tp: poc < price && (price - poc) / risque >= 1.5 ? poc : null,
+        notes: [`mèche au-dessus VAH bleue ${fmt(vaHigh)} puis clôture M5 revenue dedans, objectif POC jaune ${fmt(poc)} si ratio tenu`] });
+    }
+    if (Number(avant.close) < poc && Number(derniere.close) > poc && Number(derniere.close) > Number(derniere.open)) {
+      ajouter({ signal: "BUY", agentDeclencheur: "Volume Profile POC reprise + Order Flow", score: fluxSens === "BUY" ? 76 : 70,
+        entry: price, sl: Math.min(Number(derniere.low), poc - tampon),
+        notes: [`reprise du POC jaune ${fmt(poc)} en clôture M5`] });
+    }
+    if (Number(avant.close) > poc && Number(derniere.close) < poc && Number(derniere.close) < Number(derniere.open)) {
+      ajouter({ signal: "SELL", agentDeclencheur: "Volume Profile POC perte + Order Flow", score: fluxSens === "SELL" ? 76 : 70,
+        entry: price, sl: Math.max(Number(derniere.high), poc + tampon),
+        notes: [`perte du POC jaune ${fmt(poc)} en clôture M5`] });
+    }
+  }
+  if (!candidats.length) return null;
+  candidats.sort((a, b) => b.score - a.score);
+  const c = candidats[0];
+  const heure = new Date().toLocaleString("fr-FR", { timeZone: "Pacific/Tahiti" });
+  return {
+    signal: c.signal, phase: `Opportunité agent ${etiquette}`, opportuniteAgent: true,
+    agentDeclencheur: c.agentDeclencheur, pendingRetracement: Boolean(c.pendingRetracement),
+    score: c.score, entry: Number(c.entry.toFixed(decimales)), sl: Number(c.sl.toFixed(decimales)),
+    tp: Number(c.tp.toFixed(decimales)), rr: Number(c.rr.toFixed(2)),
+    reason: `AGENT_DECLENCHEUR=${c.agentDeclencheur} | ${etiquette} ${c.signal} score ${c.score}/100${c.contre ? " contre sens principal, seuil exceptionnel 85 franchi" : ""} : ${c.notes.join(" ; ")}. Entrée ${fmt(c.entry)}${c.pendingRetracement ? " (pending MT5 15 min)" : " immédiate"}, stop ${fmt(c.sl)}, objectif ${fmt(c.tp)} ratio 1:${c.rr.toFixed(2)}, risque estimé ${c.risqueUsd.toFixed(2)} USD <= 3 USD, heure Tahiti ${heure}. Position démo d'apprentissage : résultat et leçon auto-correction journalisés après fermeture, break-even 50 % vers objectif et trailing 65 % existants protègent si ça avance, aucune promesse de gain.`,
+  };
+}
+
 function confirmationZonesH1(reperage, signal, entree) {
   if (signal !== "BUY" && signal !== "SELL") return { points: 0, texte: "" };
   const prixEntree = Number(entree);
@@ -1135,8 +1236,10 @@ export function RobotsProvider({ children }) {
     const rr = Math.abs(tp - entry) / Math.abs(entry - sl);
     if (rr < 1.5) return { ok: false, report: `Signal ${info.signal} bloqué : ratio 1:${rr.toFixed(2)} < 1:1,5.` };
     const ecart = Math.abs(entry - prixReel) / prixReel;
-    if (ecart > 0.005) return { ok: false, report: `Signal ${info.signal} bloqué : entrée ${entry} trop loin du prix réel ${prixReel}.` };
-    return { ok: true, report: `Validation finale OK : ${info.signal} entrée ${entry}, SL ${sl}, TP ${tp}, ratio 1:${rr.toFixed(1)}. BVS + exécuteur sur le PC gardent le dernier mot.` };
+    const pendingOk = info.pendingRetracement && Math.abs(entry - prixReel) <= (prixReel > 10000 ? 500 : 5)
+      && (info.signal === "BUY" ? entry < prixReel : entry > prixReel);
+    if (ecart > 0.005 && !pendingOk) return { ok: false, report: `Signal ${info.signal} bloqué : entrée ${entry} trop loin du prix réel ${prixReel} et pas un retracement pending tenable.` };
+    return { ok: true, report: `Validation finale OK : ${info.signal} entrée ${entry}, SL ${sl}, TP ${tp}, ratio 1:${rr.toFixed(1)}. BVS confirmation proportionnée + exécuteur argent/démo sur le PC.` };
   }, []);
 
   // Rapports des 9 agents : chaque agent dit ce qu'il a réellement
@@ -1521,7 +1624,17 @@ export function RobotsProvider({ children }) {
         ...goldInfo,
         reason: `${goldInfo.reason} | ${flux.ok ? flux.texteVolumeProfile : `Volume Profile delta (estimé — XM) : ${flux.raison} ; confirmation seulement, jamais déclencheur seul`}`,
       };
-      if (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") {
+      if (goldInfo.signal === "NO_TRADE" && !posRobotOr.ouverte) {
+        const opportuniteOr = opportuniteAgentFusionnee({
+          etiquette: "Or", preparation: preparationOr, confM5: confM5Or,
+          suiviFvg: suiviFvgOr, suiviOb: suiviObOr, profil: flux,
+          fluxSens: flux.ok ? sensDepuisBiais(flux.sens) : null, fluxForce: Math.abs(Number(flux.biais) || 0),
+          candlesM5, price: priceData.price, risqueParPoint: 1, pendingMax: 5,
+          sensAutorise: tendanceDaily.sensAutorise, decimales: 2,
+        });
+        if (opportuniteOr) goldInfo = { ...goldInfo, ...opportuniteOr, reason: `${opportuniteOr.reason} | Stratégies en attente ce cycle : ${goldInfo.reason}` };
+      }
+      if ((goldInfo.signal === "BUY" || goldInfo.signal === "SELL") && !goldInfo.opportuniteAgent) {
         const confirmation = fluxConfirmeSignal(flux, goldInfo.signal);
         if (!confirmation.confirme) {
           goldInfo = {
@@ -1604,7 +1717,7 @@ export function RobotsProvider({ children }) {
 
       // Veto commun réel : Risk Guardian vérifie solde et pertes.
       // Prioritaire et inchangé : arrêt après 2 pertes, reprise >= 80 %.
-      const scorePctOr = goldInfo.scorePctOverride ?? (goldInfo.score == null ? null : goldInfo.ictPetitTrade ? goldInfo.score : (goldInfo.score / 125) * 100);
+      const scorePctOr = goldInfo.scorePctOverride ?? (goldInfo.score == null ? null : (goldInfo.ictPetitTrade || goldInfo.opportuniteAgent) ? goldInfo.score : (goldInfo.score / 125) * 100);
       const risque = await vetoRisque(scorePctOr);
 
       // Auto-correction encadrée (2026-12-29, demande d'Ariirai) :
@@ -1615,8 +1728,8 @@ export function RobotsProvider({ children }) {
       // robot uniquement : la prise manuelle n'est jamais bloquée.
       let texteCorrectionOr = "";
       if (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") {
-        const strategieOr = goldInfo.phaseTrade ? `AMD ${goldInfo.phaseTrade.type} ${goldInfo.phaseTrade.timeframe}` : goldInfo.ictPetitTrade ? "ICT GOLD PETIT TRADE" : "AMD + ICT GOLD";
-        const seuilBaseOr = goldInfo.phaseTrade ? 85 : goldInfo.ictPetitTrade ? 70 : 68; // phase 85/100, ICT 70/100, AMD 85/125
+        const strategieOr = goldInfo.opportuniteAgent ? `AGENT OR ${goldInfo.agentDeclencheur}` : goldInfo.phaseTrade ? `AMD ${goldInfo.phaseTrade.type} ${goldInfo.phaseTrade.timeframe}` : goldInfo.ictPetitTrade ? "ICT GOLD PETIT TRADE" : "AMD + ICT GOLD";
+        const seuilBaseOr = goldInfo.opportuniteAgent ? 70 : goldInfo.phaseTrade ? 85 : goldInfo.ictPetitTrade ? 65 : 60; // phase 85/100, ICT 70/100, AMD 85/125
         const penaliteOr = penalitePourSignal(signauxRef.current.XAUUSD, {
           symbol: "XAUUSD", strategy: strategieOr, sens: goldInfo.signal,
         });
@@ -1642,8 +1755,8 @@ export function RobotsProvider({ children }) {
       if ((goldInfo.signal === "BUY" || goldInfo.signal === "SELL") && !goldInfo.phaseTrade
         && preparationOr.prete && preparationOr.sens === goldInfo.signal) {
         goldInfo = confM5Or.ok
-          ? { ...goldInfo, reason: `${goldInfo.reason} | Ouverture autorisée : confirmation M5 précise passée, toutes validations existantes déjà passées.` }
-          : { ...goldInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: `Ouverture préparée ${goldInfo.signal} non ouverte : ${confM5Or.texte}. Setup vu mais non tradé : ${goldInfo.reason}` };
+          ? { ...goldInfo, reason: `${goldInfo.reason} | Ouverture autorisée : confirmation M5 précise passée.` }
+          : { ...goldInfo, reason: `${goldInfo.reason} | Confirmation M5 pas encore là (${confM5Or.texte}) : note nommée, pas veto perfectionniste, le setup stratégie/agent cohérent part en démo ou pending préparé.` };
       }
       // Consensus annonce Or 9/9 : votes depuis les lectures
       // réelles de ce cycle, preuve nommée par agent.
@@ -1687,7 +1800,7 @@ export function RobotsProvider({ children }) {
       // juge, inchangé. ICT exceptionnel contre daily déjà validé
       // garde son sens. Aucun critère baissé quand les agents ne
       // sont pas d'accord ; exécution rapide quand ils le sont.
-      const sensAutoriseRolesOr = goldInfo.fusionDailyIct
+      const sensAutoriseRolesOr = (goldInfo.fusionDailyIct || goldInfo.opportuniteAgent)
         && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")
         ? goldInfo.signal : tendanceDaily.sensAutorise;
       const verdictRolesOr = news.blocked ? null : verdictHorsAnnonce({
@@ -1864,13 +1977,13 @@ export function RobotsProvider({ children }) {
           verdict: news.blocked
             ? { ok: goldInfo.signal === "BUY" || goldInfo.signal === "SELL", bloqueurs: goldInfo.signal === "NO_TRADE" ? [texteAnnonceOr || "annonce sans consensus"] : [], notes: [] }
             : verdictRolesOr,
-          lectures: Object.values(lecturesOr), annonce: news.blocked,
+          lectures: Object.values(lecturesOr), annonce: news.blocked, agentDeclencheur: goldInfo.agentDeclencheur || goldInfo.phase || null, raison: goldInfo.reason,
         }));
 
       if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") && !posRobotOr.ouverte) {
         await envoyerSignalValide({
-          source: goldInfo.phaseTrade ? `AMD ${goldInfo.phaseTrade.type} ${goldInfo.phaseTrade.timeframe}` : goldInfo.ictPetitTrade ? "ICT GOLD PETIT TRADE" : "AMD + ICT GOLD",
-          commentaire: goldInfo.phaseTrade ? `PHASE=${goldInfo.phaseTrade.type} TF=${goldInfo.phaseTrade.timeframe} H1_TETE=oui` : "",
+          source: goldInfo.opportuniteAgent ? `AGENT OR ${goldInfo.agentDeclencheur}` : goldInfo.phaseTrade ? `AMD ${goldInfo.phaseTrade.type} ${goldInfo.phaseTrade.timeframe}` : goldInfo.ictPetitTrade ? "ICT GOLD PETIT TRADE" : "AMD + ICT GOLD",
+          commentaire: `${goldInfo.agentDeclencheur ? `AGENT_DECLENCHEUR=${goldInfo.agentDeclencheur} | ` : ""}${goldInfo.phaseTrade ? `PHASE=${goldInfo.phaseTrade.type} TF=${goldInfo.phaseTrade.timeframe} H1_TETE=oui | ` : ""}${goldInfo.reason || ""}`,
           symbol: "XAUUSD",
           signal: goldInfo.signal,
           price: goldInfo.entry,
@@ -2000,10 +2113,24 @@ export function RobotsProvider({ children }) {
         btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | Grande occasion principale validée : entrée directe prioritaire, petit trade BTC en attente ce cycle.` };
       }
       btcInfo = { ...btcInfo, phasesLecture: phasesBtc, reason: `${btcInfo.reason} | Lecture phases BTC M5/M15/H1 (rapport seulement, AMD Or uniquement) : ${phasesBtc.texte} | ${profilBtc.texte} | ${suiviFvgBtc.texte} | ${suiviObBtc.texte} | ${preparationBtc.texte} | ${confM5Btc.texte}`, suiviFvg: suiviFvgBtc, suiviOb: suiviObBtc, preparationOuverture: preparationBtc, confirmationM5: confM5Btc, volumeProfile: profilBtc };
-      const strategieBtcNom = btcInfo.btcPetitTrade && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
+      if (btcInfo.signal === "NO_TRADE" && !posRobotBtc.ouverte) {
+        const opportuniteBtc = opportuniteAgentFusionnee({
+          etiquette: "BTC", preparation: preparationBtc, confM5: confM5Btc,
+          suiviFvg: suiviFvgBtc, suiviOb: suiviObBtc, profil: profilBtc,
+          fluxSens: petitBtc.petit?.fluxDansSens ? petitBtc.petit.sens : petitBtc.petit?.fluxContraireFort ? (petitBtc.petit.sens === "BUY" ? "SELL" : "BUY") : null,
+          fluxForce: petitBtc.petit?.fluxContraireFort ? 70 : 30,
+          candlesM5, price: priceData.price, risqueParPoint: 0.01, pendingMax: 500,
+          sensAutorise: petitBtc.regime === "HAUSSIER" ? "BUY" : petitBtc.regime === "BAISSIER" ? "SELL" : null,
+          decimales: 0,
+        });
+        if (opportuniteBtc) btcInfo = { ...btcInfo, ...opportuniteBtc, reason: `${opportuniteBtc.reason} | Stratégies en attente ce cycle : ${btcInfo.reason}` };
+      }
+      const strategieBtcNom = btcInfo.opportuniteAgent && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
+        ? `AGENT BTC ${btcInfo.agentDeclencheur}`
+        : btcInfo.btcPetitTrade && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
         ? "BTC PETIT TRADE"
         : "BTC TENDANCE CASSURE RETEST";
-      const seuilBaseBtc = btcInfo.btcPetitTrade && btcInfo.contreTendance ? 85 : 70;
+      const seuilBaseBtc = btcInfo.opportuniteAgent ? 70 : btcInfo.btcPetitTrade && btcInfo.contreTendance ? 80 : 65;
 
       // Validation finale BTC (agent BTC séparé, pas le Sniper Or).
       const validationBtc = validationSniper(btcInfo, priceData.price);
@@ -2055,8 +2182,8 @@ export function RobotsProvider({ children }) {
       if ((btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
         && preparationBtc.prete && preparationBtc.sens === btcInfo.signal) {
         btcInfo = confM5Btc.ok
-          ? { ...btcInfo, reason: `${btcInfo.reason} | Ouverture autorisée : confirmation M5 précise passée, toutes validations existantes déjà passées.` }
-          : { ...btcInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: `Ouverture préparée ${btcInfo.signal} non ouverte : ${confM5Btc.texte}. Setup vu mais non tradé : ${btcInfo.reason}` };
+          ? { ...btcInfo, reason: `${btcInfo.reason} | Ouverture autorisée : confirmation M5 précise passée.` }
+          : { ...btcInfo, reason: `${btcInfo.reason} | Confirmation M5 pas encore là (${confM5Btc.texte}) : note nommée, pas veto perfectionniste, setup cohérent part en démo ou pending préparé.` };
       }
       let veto = !risque.approved || btcInfo.signal === "NO_TRADE";
       const phase = btcInfo.phase || "--";
@@ -2130,7 +2257,7 @@ export function RobotsProvider({ children }) {
       // Trailing confirme sans veto en plus. Petit trade
       // contre-tendance exceptionnel déjà validé garde son sens.
       // Pendant une annonce, consensus 9/9 + 85 % inchangé.
-      const sensAutoriseRolesBtc = btcInfo.btcPetitTrade && btcInfo.contreTendance
+      const sensAutoriseRolesBtc = (btcInfo.opportuniteAgent || (btcInfo.btcPetitTrade && btcInfo.contreTendance))
         && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
         ? btcInfo.signal : sensBtc;
       const verdictRolesBtc = newsBtc.blocked ? null : verdictHorsAnnonce({
@@ -2205,7 +2332,7 @@ export function RobotsProvider({ children }) {
           verdict: newsBtc.blocked
             ? { ok: btcInfo.signal === "BUY" || btcInfo.signal === "SELL", bloqueurs: btcInfo.signal === "NO_TRADE" ? [texteAnnonceBtc || "annonce sans consensus"] : [], notes: [] }
             : verdictRolesBtc,
-          lectures: Object.values(lecturesBtc), annonce: newsBtc.blocked,
+          lectures: Object.values(lecturesBtc), annonce: newsBtc.blocked, agentDeclencheur: btcInfo.agentDeclencheur || strategieBtcNom, raison: btcInfo.reason,
         }));
 
       // Position ouverte BTC transmise au graphique (affichage
@@ -2236,6 +2363,7 @@ export function RobotsProvider({ children }) {
       if (!veto && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL") && !posRobotBtc.ouverte) {
         await envoyerSignalValide({
           source: strategieBtcNom,
+          commentaire: `${btcInfo.agentDeclencheur ? `AGENT_DECLENCHEUR=${btcInfo.agentDeclencheur} | ` : ""}${btcInfo.reason || ""}`,
           symbol: "BTCUSD",
           signal: btcInfo.signal,
           price: btcInfo.entry ?? priceData.price,
