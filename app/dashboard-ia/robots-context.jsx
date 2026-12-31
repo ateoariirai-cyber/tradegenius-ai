@@ -692,11 +692,51 @@ function liquiditeH1Or(candles1h, veille) {
   return { ok: true, sens: l.sens, texte: `Liquidité H1 Or : prise de liquidité H1 réelle sens ${l.sens}, ${l.nom} ${l.niveau.toFixed(2)} balayé (pénétration ${l.penetration.toFixed(2)}) avec retour dedans en clôture H1, il y a ${l.age} bougie(s) H1${l.heure ? ` (${l.heure} Polynésie)` : ""}` };
 }
 
+// Stop d'invalidation proche (30 décembre 2026 soir, Ariirai) :
+// un FVG H1 peut faire 60+ points de large ; stopper à son
+// extrême lointain (ou à l'order block) rend tout pending
+// impossible au risque de 3 USD. L'invalidation d'un pending au
+// 50 % du FVG, c'est le prix qui traverse le 50 % contre le sens
+// et continue : stop juste au-delà du 50 %, à 0,75 x ATR M5
+// (bruit M5 réel), plancher 80 % du plafond pour que le spread et le bruit
+// ne mange pas tout, plafond risque 3 USD au lot minimum. Si la
+// volatilité M5 exige plus que le plafond, refus nommé, pas de
+// stop rapproché au hasard. Si l'extrême de zone est plus proche
+// que ce stop, il reste le stop technique.
+function stopInvalidationProche({ entree, sens, candlesM5, risqueParPoint, extremeZone = null, decimales = 2 }) {
+  const fmt = (x) => Number(x).toFixed(decimales);
+  const bougies = (candlesM5 || []).filter((c) => c && c.closed !== false
+    && [c.open, c.high, c.low, c.close].every((x) => Number.isFinite(Number(x)) && Number(x) > 0));
+  const trs = [];
+  for (let i = Math.max(1, bougies.length - 14); i < bougies.length; i++) {
+    const c = bougies[i], p = bougies[i - 1];
+    trs.push(Math.max(Number(c.high) - Number(c.low),
+      Math.abs(Number(c.high) - Number(p.close)), Math.abs(Number(c.low) - Number(p.close))));
+  }
+  const atr = trs.length >= 5 ? trs.reduce((a, x) => a + x, 0) / trs.length : null;
+  const distanceMax = 3 / risqueParPoint;
+  if (!(atr > 0)) {
+    return { ok: false, raison: `stop d'invalidation proche non valide : ATR M5 illisible (${trs.length} bougie(s) M5 fermée(s) exploitable(s)), pas de stop inventé` };
+  }
+  const distanceBrute = 0.75 * atr;
+  if (distanceBrute > distanceMax) {
+    return { ok: false, atr, raison: `stop d'invalidation proche non valide : volatilité M5 trop forte, 0,75 x ATR M5 = ${fmt(distanceBrute)} > plafond risque ${fmt(distanceMax)} (3 USD au lot minimum), pending refusé nommé plutôt que stop dans le bruit` };
+  }
+  const distance = Math.max(distanceBrute, distanceMax * 0.8);
+  let sl = sens === "BUY" ? entree - distance : entree + distance;
+  if (Number.isFinite(Number(extremeZone))) {
+    const extreme = Number(extremeZone);
+    if (sens === "BUY" ? extreme < entree && extreme > sl : extreme > entree && extreme < sl) sl = extreme;
+  }
+  return { ok: true, sl, atr, distance: Math.abs(entree - sl),
+    texte: `stop d'invalidation proche ${fmt(sl)} juste au-delà du 50 % contre le sens (0,75 x ATR M5 ${fmt(atr)}, écart ${fmt(Math.abs(entree - sl))} <= plafond ${fmt(distanceMax)} pour 3 USD${Number.isFinite(Number(extremeZone)) ? `, extrême de zone lointain ${fmt(extremeZone)} non utilisé comme stop` : ""})` };
+}
+
 // Préparation d'ouverture : FVG frais suivi + order block en
 // formation/confirmé du même sens, alignés avec la stratégie.
 // Affichage seulement, sans ouvrir ; l'ouverture exige la
 // confirmation M5 et toutes les validations existantes.
-function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquette, risqueParPoint, liquidite = null }) {
+function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquette, risqueParPoint, liquidite = null, candlesM5 = [] }) {
   const fmt = (x) => Number(x).toFixed(decimales);
   const fvg = suiviFvg?.zone, ob = suiviOb?.zone;
   if (!fvg || !ob || suiviFvg.etat === "casse" || suiviOb.etat === "casse" || fvg.sens !== ob.sens) {
@@ -709,13 +749,15 @@ function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquet
   }
   const sens = fvg.sens;
   const entree = fvg.milieu;
-  const stop = sens === "BUY" ? Math.min(fvg.bas, ob.bas) : Math.max(fvg.haut, ob.haut);
+  const extremeZone = sens === "BUY" ? Math.min(fvg.bas, ob.bas) : Math.max(fvg.haut, ob.haut);
+  const stopProche = stopInvalidationProche({ entree, sens, candlesM5, risqueParPoint, extremeZone, decimales });
+  if (!stopProche.ok) {
+    return { prete: false, sens, texte: `Préparation d'ouverture ${etiquette} : FVG et order block ${sens} alignés, entrée 50 % FVG ${fmt(entree)}, mais ${stopProche.raison}, pas d'ouverture préparée.` };
+  }
+  const stop = stopProche.sl;
   const risqueDistance = Math.abs(entree - stop);
   const risqueUsd = risqueDistance * risqueParPoint;
   const objectif = sens === "BUY" ? entree + 1.8 * risqueDistance : entree - 1.8 * risqueDistance;
-  if (!(risqueDistance > 0) || risqueUsd > 3) {
-    return { prete: false, sens, texte: `Préparation d'ouverture ${etiquette} : FVG et order block ${sens} alignés mais écart entrée-stop trop large (entrée ${fmt(entree)}, stop ${fmt(stop)}, écart ${fmt(risqueDistance)}, risque estimé ${risqueUsd.toFixed(2)} USD au-delà de 3 USD, ratio 1:1,8 impossible à tenir), pas d'ouverture préparée.` };
-  }
   // Or seulement (liquidite fournie) : la liquidité H1 réelle
   // doit être alignée avec le sens, sinon pas d'ouverture
   // préparée validée, raison nommée. BTC : aucun changement.
@@ -725,7 +767,7 @@ function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquet
   return {
     prete: true, sens, entree, stop, objectif, risqueUsd,
     fvgMilieu: fvg.milieu, obMilieu: ob.milieu, ecartEntreeStop: risqueDistance, fvgTimeframe: fvg.timeframe,
-    texte: `Ouverture préparée ${etiquette} ${sens}, recalculée à chaque cycle de 10 s pour ouvrir vite dès la confirmation, en attente confirmation M5 (mèche aux 50 % du FVG ${fmt(fvg.milieu)} ou de l'order block ${fmt(ob.milieu)}, puis deuxième bougie M5 en continuation ; le M5 est le point d'entrée seulement, il ne décide pas du sens) : FVG ${fvg.timeframe} frais + order block ${ob.timeframe} ${suiviOb.etat === "formation" ? "en formation" : "confirmé"} du même sens, entrée envisagée ${fmt(entree)} (50 % du FVG), stop envisagé ${fmt(stop)} au-delà de la zone, écart entrée-stop ${fmt(risqueDistance)} (pas trop large), objectif envisagé ${fmt(objectif)} (ratio 1:1,8), risque estimé ${risqueUsd.toFixed(2)} USD ≤ 3 USD, prix ${fmt(price)}${liquidite ? ` ; validation H1 seule Or : FVG H1 + order block H1 + liquidité H1 alignés (${liquidite.texte}), M15 prépare seulement` : ""}. Sans confirmation M5 précise et validations existantes, pas d'ouverture.`,
+    texte: `Ouverture préparée ${etiquette} ${sens}, recalculée à chaque cycle de 10 s pour ouvrir vite dès la confirmation, en attente confirmation M5 (mèche aux 50 % du FVG ${fmt(fvg.milieu)} ou de l'order block ${fmt(ob.milieu)}, puis deuxième bougie M5 en continuation ; le M5 est le point d'entrée seulement, il ne décide pas du sens) : FVG ${fvg.timeframe} frais + order block ${ob.timeframe} ${suiviOb.etat === "formation" ? "en formation" : "confirmé"} du même sens, entrée envisagée ${fmt(entree)} (50 % du FVG), ${stopProche.texte}, écart entrée-stop ${fmt(risqueDistance)}, objectif envisagé ${fmt(objectif)} (ratio 1:1,8), risque estimé ${risqueUsd.toFixed(2)} USD ≤ 3 USD, prix ${fmt(price)}${liquidite ? ` ; validation H1 seule Or : FVG H1 + order block H1 + liquidité H1 alignés (${liquidite.texte}), M15 prépare seulement` : ""}. Sans confirmation M5 précise et validations existantes, pas d'ouverture.`,
   };
 }
 
@@ -816,11 +858,15 @@ function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, s
       } else if (!vpCoherent) {
         refus.push(`FVG ${z.timeframe} ${sens} 50 % à ${fmt(entree)} non entamé en pending : Volume Profile non cohérent ou illisible pour un pending ${sens} (VAL ${vpLisible ? fmt(vaLowVp) : "illisible"}, POC ${vpLisible ? fmt(pocVp) : "illisible"}, VAH ${vpLisible ? fmt(vaHighVp) : "illisible"} ; BUY exige entrée entre VAL et POC, SELL entre POC et VAH, paramètres inchangés)`);
       } else {
-        ajouter({ signal: sens, agentDeclencheur: `Liquidité Hunter FVG ${z.timeframe} 50 % pending`, score: 75,
+        const stopProche = stopInvalidationProche({ entree, sens, candlesM5, risqueParPoint,
+          extremeZone: sens === "BUY" ? z.bas : z.haut, decimales });
+        if (!stopProche.ok) {
+          refus.push(`FVG ${z.timeframe} ${sens} 50 % à ${fmt(entree)} non entamé en pending : ${stopProche.raison}`);
+        } else ajouter({ signal: sens, agentDeclencheur: `Liquidité Hunter FVG ${z.timeframe} 50 % pending`, score: 75,
           pendingRetracement: true, pendingH1Fvg50: z.timeframe === "H1",
-          entry: entree, sl: sens === "BUY" ? z.bas : z.haut,
+          entry: entree, sl: stopProche.sl,
           notes: [suiviFvg.texte,
-            `pending limite au 50 % du FVG ${z.timeframe} ${fmt(z.bas)}–${fmt(z.haut)} avant le mouvement, distance prix ${fmt(distance)} <= ${fmt(pendingMax)}, rejet pas encore confirmé : le pending attend le prix au bon endroit, stop au-delà du FVG`,
+            `pending limite au 50 % du FVG ${z.timeframe} ${fmt(z.bas)}–${fmt(z.haut)} avant le mouvement, distance prix ${fmt(distance)} <= ${fmt(pendingMax)}, rejet pas encore confirmé : le pending attend le prix au bon endroit, ${stopProche.texte}, objectif 1:1,8 visé`,
             `Volume Profile cohérent : entrée ${fmt(entree)} ${sens === "BUY" ? `en discount entre VAL ${fmt(vaLowVp)} et POC ${fmt(pocVp)}` : `en premium entre POC ${fmt(pocVp)} et VAH ${fmt(vaHighVp)}`}, VA70 paramètres inchangés`,
             liquidite ? (liquidite.ok && liquidite.sens === sens
               ? `liquidité H1 alignée ${sens} : ${liquidite.texte}`
@@ -834,9 +880,14 @@ function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, s
     const z = suivi?.zone;
     if (!z || suivi.etat !== "rejet") continue;
     const sens = z.sens;
-    const sl = sens === "BUY" ? z.bas : z.haut;
+    const stopProche = stopInvalidationProche({ entree: price, sens, candlesM5, risqueParPoint,
+      extremeZone: sens === "BUY" ? z.bas : z.haut, decimales });
+    if (!stopProche.ok) {
+      refus.push(`Liquidité Hunter ${nom} rejet ${sens} non entamé : ${stopProche.raison}`);
+      continue;
+    }
     ajouter({ signal: sens, agentDeclencheur: `Liquidité Hunter ${nom} rejet`, score: 72,
-      entry: price, sl, notes: [suivi.texte] });
+      entry: price, sl: stopProche.sl, notes: [suivi.texte, stopProche.texte] });
   }
   // 4. Volume Profile : rejet VAL/VAH ou reprise POC, bougie M5
   // fermée de continuation. Le profil compte, paramètres intacts.
@@ -1552,7 +1603,7 @@ export function RobotsProvider({ children }) {
       const liquiditeOr = liquiditeH1Or(candles1h, veilleOr);
       const preparationOr = preparationOuverture({
         suiviFvg: suiviFvgOr, suiviOb: suiviObOr, price: priceData.price,
-        decimales: 2, etiquette: "Or", risqueParPoint: 1, liquidite: liquiditeOr,
+        decimales: 2, etiquette: "Or", risqueParPoint: 1, liquidite: liquiditeOr, candlesM5,
       });
       const confM5Or = confirmationM5(candlesM5, preparationOr.sens, 2, preparationOr);
       // Phases AMD M5/M15/H1 (validé par Ariirai le 30 décembre
@@ -1677,7 +1728,14 @@ export function RobotsProvider({ children }) {
       // score du signal AMD/ICT existant (+5 chacun, plafonné au
       // score max de la stratégie). Jamais un déclencheur seul :
       // sans signal AMD/ICT, rien ne part. Flux Or estimé — XM.
-      const flux = analyserOrderFlowProfile(candlesM5);
+      // Une seule source Volume Profile décisionnelle Or : les
+      // 100 dernières bougies M5, même fenêtre que le panneau
+      // Order Flow M5 du graphique (fluxRecent). Avant, la
+      // décision lisait tout l'historique M5 chargé (POC 3526)
+      // pendant que le panneau affichait POC 3567 : le pending
+      // FVG H1 était refusé "VP non cohérent" alors que l'entrée
+      // était entre VAL et POC du panneau. Paramètres inchangés.
+      const flux = analyserOrderFlowProfile(candlesM5.slice(-100));
       // Paramètres Volume Profile d'Ariirai (30 décembre 2026) :
       // les agents Or lisent le même delta estimé — XM, la Value
       // Area 70 %, le POC jaune, la VAH bleue et la VAL rouge.
@@ -1977,7 +2035,7 @@ export function RobotsProvider({ children }) {
         news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: `${news.reason} | ${rappelDaily}` },
         liquidity: { status: liquiditeOr.ok && !candidatContraireDaily(liquiditeOr.sens) ? "ok" : "idle", report: `${liquiditeOr.texte} | ${texteHunter} | ${veilleOr.texte} | ${phasesOr.texte}` },
         volume: flux.ok
-          ? { status: volumeSniperOr.sniperSignal && !candidatContraireDaily(volumeSniperOr.sniperSignal) ? "ok" : "idle", report: `${flux.texteVolumeProfile} ; VWAP 24h indicateurs=${indicators.vwap} POC 24h indicateurs (24 bougies H1, source différente du POC profil agent Order Flow calculé sur les bougies M5 lues ci-dessus)=${indicators.poc} | Absorption M15 (estimé — XM) : volume dernière bougie ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` }
+          ? { status: volumeSniperOr.sniperSignal && !candidatContraireDaily(volumeSniperOr.sniperSignal) ? "ok" : "idle", report: `${flux.texteVolumeProfile} ; VWAP 24h indicateurs=${indicators.vwap} POC 24h indicateurs (24 bougies H1, source différente du POC profil agent Order Flow calculé sur les 100 dernières bougies M5, même fenêtre que le panneau Order Flow M5)=${indicators.poc} | Absorption M15 (estimé — XM) : volume dernière bougie ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` }
           : { status: "idle", report: `${flux.raison} | Absorption M15 (estimé — XM) : volume ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` },
         // Journal des presque-trades refusés (30 décembre 2026) :
         // sans SQL nouveau, la dernière raison de refus complète
@@ -1986,7 +2044,7 @@ export function RobotsProvider({ children }) {
         strategie: flux.ok
           ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` }
           : { status: "idle", report: `${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` },
-        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h indicateurs ${indicators.vwap}, POC 24h indicateurs (24 bougies H1, source différente du POC profil du graphique selon timeframe affiché et du POC agent Order Flow sur bougies M5 lues) ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte} | Validation H1 seule Or : ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${liquiditeOr.texte} | ${preparationOr.texte} | ${confM5Or.texte}${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + ` | ${phasesOr.texte}` + texteCorrespondanceMarket },
+        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h indicateurs ${indicators.vwap}, POC 24h indicateurs (24 bougies H1, source différente du POC profil du graphique selon timeframe affiché et du POC agent Order Flow sur les 100 dernières bougies M5, même fenêtre que le panneau M5) ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte} | Validation H1 seule Or : ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${liquiditeOr.texte} | ${preparationOr.texte} | ${confM5Or.texte}${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + ` | ${phasesOr.texte}` + texteCorrespondanceMarket },
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2, tendanceDaily.sensAutorise, "XAUUSD", battementRef.current),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${sniperOr.report} ${(goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? etiquetteDaily(goldInfo.signal, "Signal validé", Boolean(goldInfo.fusionDailyIct)) : rappelDaily}` },
       };
@@ -2163,7 +2221,7 @@ export function RobotsProvider({ children }) {
       });
       const preparationBtc = preparationOuverture({
         suiviFvg: suiviFvgBtc, suiviOb: suiviObBtc, price: priceData.price,
-        decimales: 0, etiquette: "BTC petit trade", risqueParPoint: 0.01,
+        decimales: 0, etiquette: "BTC petit trade", risqueParPoint: 0.01, candlesM5,
       });
       const confM5Btc = confirmationM5(candlesM5, preparationBtc.sens, 0, preparationBtc);
       const principaleValidee = btcInfo.signal === "BUY" || btcInfo.signal === "SELL";
