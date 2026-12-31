@@ -48,6 +48,7 @@ import { construireFusionEquipe, appliquerFusionRapports } from "../../lib/fusio
 import { chargerOrderFlowBtc } from "../../lib/btc-orderflow";
 import { analyserPhasesAmdMultiTimeframes } from "../../lib/amd-phases-multitimeframe";
 import { verdictHorsAnnonce, ligneMesureDecision, TEXTE_VOIX_UNIQUES_OR } from "../../lib/decision-roles";
+import { tendanceExplicite, refusContreTendance } from "../../lib/tendance-explicite";
 
 export const ROBOT_OR = "XAUUSD";
 export const ROBOT_BTC = "BTCUSD";
@@ -787,7 +788,7 @@ function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquet
 // ne monopolise le refus ; seuls argent/démo/annonce 9/9/
 // 2 pertes/données invalides restent des vetos durs, appliqués
 // par l'appelant. Paramètres Volume Profile inchangés.
-function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, suiviOb, profil, fluxSens, fluxForce, candlesM5, price, risqueParPoint, pendingMax, sensAutorise, decimales = 2, liquidite = null }) {
+function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, suiviOb, profil, fluxSens, fluxForce, candlesM5, price, risqueParPoint, pendingMax, sensAutorise, decimales = 2, liquidite = null, tendance = null }) {
   const fmt = (x) => Number(x).toFixed(decimales);
   const candidats = [];
   const refus = [];
@@ -815,8 +816,13 @@ function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, s
     if (Number.isFinite(vaLow) && Number.isFinite(vaHigh)) notes.push(`Volume Profile VA70 VAL ${fmt(vaLow)} POC ${fmt(poc)} VAH ${fmt(vaHigh)} lu dans la décision, paramètres inchangés`);
     const contre = sensAutorise && c.signal !== sensAutorise;
     const seuil = contre ? 85 : 70;
+    if (tendance) notes.push(contre
+      ? `contre tendance ${tendance.etiquette} (sens ${tendance.sens}) : seuil renforcé 85 exigé, conditions complètes`
+      : tendance.sens
+        ? `dans le sens de la tendance ${tendance.etiquette} (sens ${tendance.sens}), règles actuelles`
+        : "tendance NEUTRE honnête, aucun sens imposé");
     if (score < seuil) {
-      refus.push(`${c.agentDeclencheur} ${c.signal} non entamé : score fusionné ${Math.round(score)}/100 < seuil ${seuil}/100${contre ? " (contre sens principal, seuil exceptionnel)" : ""} (${notes.join(" ; ")})`);
+      refus.push(`${c.agentDeclencheur} ${c.signal} non entamé : score fusionné ${Math.round(score)}/100 < seuil ${seuil}/100${contre ? ` (contre tendance ${tendance?.etiquette || "principale"}, seuil renforcé exceptionnel)` : ""} (${notes.join(" ; ")})`);
       return;
     }
     candidats.push({ ...c, tp, rr, score: Math.min(100, score), risqueUsd, contre, notes });
@@ -940,7 +946,7 @@ function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, s
     agentDeclencheur: c.agentDeclencheur, pendingRetracement: Boolean(c.pendingRetracement), pendingH1Fvg50: Boolean(c.pendingH1Fvg50),
     score: c.score, entry: Number(c.entry.toFixed(decimales)), sl: Number(c.sl.toFixed(decimales)),
     tp: Number(c.tp.toFixed(decimales)), rr: Number(c.rr.toFixed(2)),
-    reason: `AGENT_DECLENCHEUR=${c.agentDeclencheur} | ${etiquette} ${c.signal} score ${c.score}/100${c.contre ? " contre sens principal, seuil exceptionnel 85 franchi" : ""} : ${c.notes.join(" ; ")}. Entrée ${fmt(c.entry)}${c.pendingRetracement ? ` (pending MT5 ${c.pendingH1Fvg50 ? "60" : "15"} min${c.pendingH1Fvg50 ? ", PENDING_H1_FVG50=1" : ""})` : " immédiate"}, stop ${fmt(c.sl)}, objectif ${fmt(c.tp)} ratio 1:${c.rr.toFixed(2)}, risque estimé ${c.risqueUsd.toFixed(2)} USD <= 3 USD, heure Tahiti ${heure}. Position démo d'apprentissage : résultat et leçon auto-correction journalisés après fermeture, break-even 50 % vers objectif et trailing 65 % existants protègent si ça avance, aucune promesse de gain.`,
+    reason: `AGENT_DECLENCHEUR=${c.agentDeclencheur} | ${etiquette} ${c.signal} score ${c.score}/100${c.contre ? ` contre tendance ${tendance?.etiquette || "principale"}, seuil renforcé 85 franchi, conditions complètes` : ""} : ${c.notes.join(" ; ")}. Entrée ${fmt(c.entry)}${c.pendingRetracement ? ` (pending MT5 ${c.pendingH1Fvg50 ? "60" : "15"} min${c.pendingH1Fvg50 ? ", PENDING_H1_FVG50=1" : ""})` : " immédiate"}, stop ${fmt(c.sl)}, objectif ${fmt(c.tp)} ratio 1:${c.rr.toFixed(2)}, risque estimé ${c.risqueUsd.toFixed(2)} USD <= 3 USD, heure Tahiti ${heure}. Position démo d'apprentissage : résultat et leçon auto-correction journalisés après fermeture, break-even 50 % vers objectif et trailing 65 % existants protègent si ça avance, aucune promesse de gain.`,
   };
 }
 
@@ -1540,6 +1546,15 @@ export function RobotsProvider({ children }) {
       // prise manuelle et BTC inchangés.
       const motTendanceDaily = tendanceDaily.sensAutorise === "SELL"
         ? "baissière" : tendanceDaily.sensAutorise === "BUY" ? "haussière" : "neutre";
+      // Tendance explicite Or (30 décembre 2026 soir, Ariirai) :
+      // daily décide, H1 court terme nommé. Daily neutre + H1
+      // négatif = tendance Or NÉGATIVE dite en clair ; un petit
+      // trade agent BUY contre elle exige score renforcé >= 85.
+      const tendanceOr = tendanceExplicite({
+        equipe: "Or", sensPrincipal: tendanceDaily.sensAutorise,
+        preuvePrincipal: `daily ${motTendanceDaily}${tendanceDaily.sensAutorise ? `, sens principal ${tendanceDaily.sensAutorise}` : ", aucun sens imposé"}`,
+        candlesCourtTerme: candles1h, etiquetteCourtTerme: "court terme H1", decimales: 2,
+      });
       // Fusion daily + ICT validée par Ariirai le 30 décembre
       // 2026 : la daily décide le sens principal et l'AMD y reste
       // strictement ; l'ICT garde ses petits trades, contre la
@@ -1736,7 +1751,8 @@ export function RobotsProvider({ children }) {
         goldInfo = { ...goldInfo, reason: `${tendanceDaily.texte} | ${goldInfo.reason}` };
       }
       goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | Validation H1 seule Or (FVG + order block + liquidité H1, M15 prépare, M5 point d'entrée) : ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${liquiditeOr.texte} | ${preparationOr.texte} | ${confM5Or.texte}`, suiviFvg: suiviFvgOr, suiviOb: suiviObOr, liquiditeH1: liquiditeOr, preparationOuverture: preparationOr, confirmationM5: confM5Or };
-      goldInfo = { ...goldInfo, tendanceDaily };
+      goldInfo = { ...goldInfo, tendanceDaily, tendanceExplicite: tendanceOr,
+        reason: `${tendanceOr.texte} | ${goldInfo.reason}` };
       // Objectif avant le prochain order block H1 (30 décembre
       // 2026) : ajuste le TP du signal robot dans le sens daily,
       // ratio 1,5 à 2,5, 50 % daily prioritaires si plus proches.
@@ -1773,7 +1789,7 @@ export function RobotsProvider({ children }) {
           suiviFvg: suiviFvgOr, suiviOb: suiviObOr, profil: flux,
           fluxSens: flux.ok ? sensDepuisBiais(flux.sens) : null, fluxForce: Math.abs(Number(flux.biais) || 0),
           candlesM5, price: priceData.price, risqueParPoint: 1, pendingMax: 20,
-          sensAutorise: tendanceDaily.sensAutorise, decimales: 2, liquidite: liquiditeOr,
+          sensAutorise: tendanceOr.sens, decimales: 2, liquidite: liquiditeOr, tendance: tendanceOr,
         });
         if (opportuniteOr.signal === "BUY" || opportuniteOr.signal === "SELL") {
           goldInfo = { ...goldInfo, ...opportuniteOr, reason: `${opportuniteOr.reason} | Stratégies en attente ce cycle : ${goldInfo.reason}` };
@@ -2104,7 +2120,7 @@ export function RobotsProvider({ children }) {
       const fusionOr = construireFusionEquipe({
         equipe: "Or", sensReference: sensRefOr,
         lectures: Object.values(lecturesOr),
-        contexte: `tendance daily ${motTendanceDaily}, sens principal ${tendanceDaily.sensAutorise || "aucun"}, ${flux.ok ? flux.texteVolumeProfile : "flux estimé — XM illisible"}, annonce ${news.blocked ? "USD High en cours, consensus 9/9 exigé" : "hors fenêtre"}, position MT5 ${etatPosFusionOr.verifiable ? `${etatPosFusionOr.nombre} confirmée(s) par battement frais` : "non vérifiable"}.`,
+        contexte: `${tendanceOr.texte} Tendance daily ${motTendanceDaily}, sens principal ${tendanceDaily.sensAutorise || "aucun"}, ${flux.ok ? flux.texteVolumeProfile : "flux estimé — XM illisible"}, annonce ${news.blocked ? "USD High en cours, consensus 9/9 exigé" : "hors fenêtre"}, position MT5 ${etatPosFusionOr.verifiable ? `${etatPosFusionOr.nombre} confirmée(s) par battement frais` : "non vérifiable"}.`,
       });
       const rapportsOrFusionnes = appliquerFusionRapports(rapportsOr, lecturesOr, fusionOr);
       patchRobot(ROBOT_OR, {
@@ -2198,6 +2214,19 @@ export function RobotsProvider({ children }) {
       const petitBtc = evaluateBtcPetitTrade({
         candles4h, candlesM15, price: priceData.price,
       });
+      // Tendance explicite BTC (30 décembre 2026 soir, Ariirai) :
+      // régime H4 + court terme M15 réel. H4 neutre + M15 positif
+      // = tendance BTC POSITIVE dite en clair ; un petit trade
+      // agent SELL contre elle exige score renforcé >= 85 (le
+      // SELL score 73 contre tendance positive de ce soir ne
+      // passerait plus). Principale validée et manuel : jamais
+      // bloqués par la tendance.
+      const tendanceBtc = tendanceExplicite({
+        equipe: "BTC",
+        sensPrincipal: petitBtc.regime === "HAUSSIER" ? "BUY" : petitBtc.regime === "BAISSIER" ? "SELL" : null,
+        preuvePrincipal: `régime H4 ${petitBtc.regime ? petitBtc.regime.toLowerCase() : "illisible"}`,
+        candlesCourtTerme: candlesM15, etiquetteCourtTerme: "court terme M15", decimales: 0,
+      });
       // Paramètres Volume Profile d'Ariirai (30 décembre 2026) :
       // Volume Cassure et le journal BTC lisent le même profil
       // delta Binance réel, Value Area 70 %, POC jaune, VAH bleue,
@@ -2267,8 +2296,8 @@ export function RobotsProvider({ children }) {
           fluxSens: petitBtc.petit?.fluxDansSens ? petitBtc.petit.sens : petitBtc.petit?.fluxContraireFort ? (petitBtc.petit.sens === "BUY" ? "SELL" : "BUY") : null,
           fluxForce: petitBtc.petit?.fluxContraireFort ? 70 : 30,
           candlesM5, price: priceData.price, risqueParPoint: 0.01, pendingMax: 500,
-          sensAutorise: petitBtc.regime === "HAUSSIER" ? "BUY" : petitBtc.regime === "BAISSIER" ? "SELL" : null,
-          decimales: 0,
+          sensAutorise: tendanceBtc.sens,
+          decimales: 0, tendance: tendanceBtc,
         });
         if (opportuniteBtc.signal === "BUY" || opportuniteBtc.signal === "SELL") {
           btcInfo = { ...btcInfo, ...opportuniteBtc, reason: `${opportuniteBtc.reason} | Stratégies en attente ce cycle : ${btcInfo.reason}` };
@@ -2276,6 +2305,21 @@ export function RobotsProvider({ children }) {
           btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${opportuniteBtc.reasonRefusAgent}` };
         }
       }
+      // Petit trade BTC contre tendance explicite : score
+      // renforcé >= 85 et conditions complètes déjà exigées par
+      // evaluateBtcPetitTrade, sinon refus nommé. La principale
+      // validée (btcPetitTrade absent) n'est pas touchée.
+      if (btcInfo.btcPetitTrade && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
+        const refusTendanceBtc = refusContreTendance({
+          tendance: tendanceBtc, signal: btcInfo.signal, score: btcInfo.score, nomTrade: "Petit trade BTC",
+        });
+        if (refusTendanceBtc) {
+          btcInfo = { ...btcInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null,
+            reason: `${refusTendanceBtc} Setup vu mais non tradé : ${btcInfo.reason}` };
+        }
+      }
+      btcInfo = { ...btcInfo, tendanceExplicite: tendanceBtc,
+        reason: `${tendanceBtc.texte} | ${btcInfo.reason}` };
       const strategieBtcNom = btcInfo.opportuniteAgent && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
         ? `AGENT BTC ${btcInfo.agentDeclencheur}`
         : btcInfo.btcPetitTrade && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
@@ -2433,7 +2477,7 @@ export function RobotsProvider({ children }) {
         risk: { status: risque.approved ? "ok" : "veto", report: `${texteCorrectionBtc ? `${risque.reason} | ${texteCorrectionBtc}` : risque.reason} Risque plafonné à 3 USD robot et 3 USD manuel, total ouvert 6 USD, une position robot et une manuelle en parallèle par symbole, arrêt après 2 pertes : principale et petit trade BTC sous les mêmes protections, manuel jamais bloqué par les agents.` },
         data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}${heureTahiti(candlesM5[candlesM5.length - 1]?.time) ? `, dernière M5 ${heureTahiti(candlesM5[candlesM5.length - 1].time)} Polynésie` : ""}, prix ${priceData.price.toFixed(0)}.${deltaM15Btc}` },
         news: { status: newsBtc.blocked ? "veto" : newsBtc.calendarConnected ? "ok" : "idle", report: `${newsBtc.reason} Pendant une annonce USD à fort impact : trade BTC seulement si consensus 9/9 même direction + score renforcé ≥ 85/100, sinon NO_TRADE.` },
-        regime: { status: btcInfo.regime && btcInfo.regime !== "NEUTRE" ? "ok" : "idle", report: `Régime H4 ${btcInfo.regime ? btcInfo.regime.toLowerCase() : "--"} : sens principal ${btcInfo.regime === "HAUSSIER" ? "BUY" : btcInfo.regime === "BAISSIER" ? "SELL" : "aucun (neutre, pas de trade)"}. Stratégie principale tendance/cassure/retest prioritaire ; petit trade contre-tendance seulement exceptionnel et très prudent (score >= 85/100, toutes conditions).${rappelPetitBtc}` },
+        regime: { status: btcInfo.regime && btcInfo.regime !== "NEUTRE" ? "ok" : "idle", report: `${tendanceBtc.texte} Régime H4 ${btcInfo.regime ? btcInfo.regime.toLowerCase() : "--"} : sens principal ${btcInfo.regime === "HAUSSIER" ? "BUY" : btcInfo.regime === "BAISSIER" ? "SELL" : "aucun (neutre, pas de trade)"}. Stratégie principale tendance/cassure/retest prioritaire ; petit trade contre-tendance seulement exceptionnel et très prudent (score >= 85/100, toutes conditions).${rappelPetitBtc}` },
         niveau: { status: btcInfo.niveau || petitBtc.petit?.sweep || petitBtc.petit?.fvg ? "ok" : "idle", report: `${btcInfo.niveau ? `Niveau H1 ${Number(btcInfo.niveau).toFixed(0)} touché ${btcInfo.touches || "--"} fois.` : "En attente d'une consolidation contre un niveau net."}${petitBtc.petit?.sweep ? ` Sweep M15 petit trade : niveau ${petitBtc.petit.sweep.niveau.toFixed(0)}, extrême ${petitBtc.petit.sweep.extreme.toFixed(0)}, retour confirmé.` : " Aucun sweep M15 propre pour un petit trade ce cycle."}${petitBtc.petit?.fvg ? ` FVG M15 ${petitBtc.petit.fvg.bas.toFixed(0)}-${petitBtc.petit.fvg.haut.toFixed(0)}, 50 % à ${petitBtc.petit.fvg.milieu.toFixed(0)}, rejet confirmé.` : " Aucun FVG M15 aux 50 % rejeté ce cycle."}` },
         volume: { status: (ratioVolBtc != null && ratioVolBtc > 1.5 && cassureVueBtc) || petitBtc.petit?.fluxDansSens ? "ok" : "idle", report: `${texteVolumeBtc}${deltaM15Btc}${texteImbalanceBtc}` },
         retest: { status: (toucheRetestBtc && rejetM15Btc) || petitBtc.signal === "BUY" || petitBtc.signal === "SELL" ? "ok" : "idle", report: `${texteRetestBtc}${rappelPetitBtc}` },
@@ -2471,7 +2515,7 @@ export function RobotsProvider({ children }) {
       const fusionBtc = construireFusionEquipe({
         equipe: "BTC", sensReference: sensRefBtc,
         lectures: Object.values(lecturesBtc),
-        contexte: `régime H4 ${btcInfo.regime || "illisible"}, ${profilBtc.texte}, ${fluxBtcReel?.ok ? fluxBtcReel.imbalance.texte : "imbalance non lue ce cycle"}, annonce ${newsBtc.blocked ? "USD High en cours, consensus 9/9 exigé" : "hors fenêtre"}, position MT5 ${etatPosFusionBtc.verifiable ? `${etatPosFusionBtc.nombre} confirmée(s) par battement frais` : "non vérifiable"}.`,
+        contexte: `${tendanceBtc.texte} Régime H4 ${btcInfo.regime || "illisible"}, ${profilBtc.texte}, ${fluxBtcReel?.ok ? fluxBtcReel.imbalance.texte : "imbalance non lue ce cycle"}, annonce ${newsBtc.blocked ? "USD High en cours, consensus 9/9 exigé" : "hors fenêtre"}, position MT5 ${etatPosFusionBtc.verifiable ? `${etatPosFusionBtc.nombre} confirmée(s) par battement frais` : "non vérifiable"}.`,
       });
       const rapportsBtcFusionnes = appliquerFusionRapports(rapportsBtc, lecturesBtc, fusionBtc);
       ecrireRapportsBtc(rapportsBtcFusionnes);
