@@ -724,7 +724,7 @@ function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquet
   }
   return {
     prete: true, sens, entree, stop, objectif, risqueUsd,
-    fvgMilieu: fvg.milieu, obMilieu: ob.milieu, ecartEntreeStop: risqueDistance,
+    fvgMilieu: fvg.milieu, obMilieu: ob.milieu, ecartEntreeStop: risqueDistance, fvgTimeframe: fvg.timeframe,
     texte: `Ouverture préparée ${etiquette} ${sens}, recalculée à chaque cycle de 10 s pour ouvrir vite dès la confirmation, en attente confirmation M5 (mèche aux 50 % du FVG ${fmt(fvg.milieu)} ou de l'order block ${fmt(ob.milieu)}, puis deuxième bougie M5 en continuation ; le M5 est le point d'entrée seulement, il ne décide pas du sens) : FVG ${fvg.timeframe} frais + order block ${ob.timeframe} ${suiviOb.etat === "formation" ? "en formation" : "confirmé"} du même sens, entrée envisagée ${fmt(entree)} (50 % du FVG), stop envisagé ${fmt(stop)} au-delà de la zone, écart entrée-stop ${fmt(risqueDistance)} (pas trop large), objectif envisagé ${fmt(objectif)} (ratio 1:1,8), risque estimé ${risqueUsd.toFixed(2)} USD ≤ 3 USD, prix ${fmt(price)}${liquidite ? ` ; validation H1 seule Or : FVG H1 + order block H1 + liquidité H1 alignés (${liquidite.texte}), M15 prépare seulement` : ""}. Sans confirmation M5 précise et validations existantes, pas d'ouverture.`,
   };
 }
@@ -738,17 +738,24 @@ function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquet
 // ne monopolise le refus ; seuls argent/démo/annonce 9/9/
 // 2 pertes/données invalides restent des vetos durs, appliqués
 // par l'appelant. Paramètres Volume Profile inchangés.
-function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, suiviOb, profil, fluxSens, fluxForce, candlesM5, price, risqueParPoint, pendingMax, sensAutorise, decimales = 2 }) {
+function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, suiviOb, profil, fluxSens, fluxForce, candlesM5, price, risqueParPoint, pendingMax, sensAutorise, decimales = 2, liquidite = null }) {
   const fmt = (x) => Number(x).toFixed(decimales);
   const candidats = [];
+  const refus = [];
   const ajouter = (c) => {
     if (!c || (c.signal !== "BUY" && c.signal !== "SELL")) return;
     const risqueDistance = Math.abs(c.entry - c.sl);
     const risqueUsd = risqueDistance * risqueParPoint;
-    if (!(risqueDistance > 0) || risqueUsd > 3) return;
+    if (!(risqueDistance > 0) || risqueUsd > 3) {
+      refus.push(`${c.agentDeclencheur} ${c.signal} non entamé : stop trop loin pour 3 USD (entrée ${fmt(c.entry)}, stop ${fmt(c.sl)}, écart ${fmt(risqueDistance)}, risque estimé ${risqueUsd.toFixed(2)} USD > 3 USD au lot minimum)`);
+      return;
+    }
     const tp = c.tp ?? (c.signal === "BUY" ? c.entry + 1.8 * risqueDistance : c.entry - 1.8 * risqueDistance);
     const rr = Math.abs(tp - c.entry) / risqueDistance;
-    if (rr < 1.5) return;
+    if (rr < 1.5) {
+      refus.push(`${c.agentDeclencheur} ${c.signal} non entamé : ratio 1:${rr.toFixed(2)} < 1:1,5 (entrée ${fmt(c.entry)}, stop ${fmt(c.sl)}, objectif ${fmt(tp)})`);
+      return;
+    }
     let score = c.score;
     const notes = [...(c.notes || [])];
     if (fluxSens === c.signal) { score += 7; notes.push("Order Flow dans le sens +7"); }
@@ -759,7 +766,10 @@ function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, s
     if (Number.isFinite(vaLow) && Number.isFinite(vaHigh)) notes.push(`Volume Profile VA70 VAL ${fmt(vaLow)} POC ${fmt(poc)} VAH ${fmt(vaHigh)} lu dans la décision, paramètres inchangés`);
     const contre = sensAutorise && c.signal !== sensAutorise;
     const seuil = contre ? 85 : 70;
-    if (score < seuil) return;
+    if (score < seuil) {
+      refus.push(`${c.agentDeclencheur} ${c.signal} non entamé : score fusionné ${Math.round(score)}/100 < seuil ${seuil}/100${contre ? " (contre sens principal, seuil exceptionnel)" : ""} (${notes.join(" ; ")})`);
+      return;
+    }
     candidats.push({ ...c, tp, rr, score: Math.min(100, score), risqueUsd, contre, notes });
   };
   // 1. Préparation FVG+order block alignés : confirmation M5 =
@@ -771,12 +781,55 @@ function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, s
         entry: price, sl: preparation.stop, notes: [`préparation ${etiquette} ${sens} FVG+order block alignés`, confM5.texte] });
     } else if ((sens === "BUY" ? preparation.entree < price : preparation.entree > price)
         && Math.abs(price - preparation.entree) <= pendingMax) {
-      ajouter({ signal: sens, agentDeclencheur: "Préparation FVG-order block (pending rapide)", score: 74, pendingRetracement: true,
+      ajouter({ signal: sens, agentDeclencheur: "Préparation FVG-order block (pending rapide)", score: 74, pendingRetracement: true, pendingH1Fvg50: preparation.fvgTimeframe === "H1",
         entry: preparation.entree, sl: preparation.stop,
-        notes: [`entrée préparée ${fmt(preparation.entree)} en ordre en attente MT5 15 min, au bon endroit avant le mouvement`, confM5?.texte || "confirmation M5 en attente, pending préparé"] });
+        notes: [`entrée préparée ${fmt(preparation.entree)} en ordre en attente MT5 ${preparation.fvgTimeframe === "H1" ? "60" : "15"} min, au bon endroit avant le mouvement`, confM5?.texte || "confirmation M5 en attente, pending préparé"] });
+    } else if (sens === "BUY" ? preparation.entree < price : preparation.entree > price) {
+      refus.push(`Préparation FVG-order block ${sens} non entamée en pending : entrée préparée ${fmt(preparation.entree)} trop loin du prix ${fmt(price)} (distance ${fmt(Math.abs(price - preparation.entree))} > maximum pending ${fmt(pendingMax)}), rejet/confirmation à attendre au niveau`);
     }
   }
-  // 2. Zone seule en rejet : FVG ou order block qui a raison.
+  // 2. FVG frais en retracement vers son 50 % (30 décembre 2026
+  // soir, lecture H1 d'Ariirai) : l'agent Liquidité/Préparation a
+  // raison d'avance, pending limite au 50 % avant le mouvement,
+  // sans attendre le rejet confirmé, si Volume Profile cohérent
+  // (BUY en discount sous POC et au-dessus VAL ; SELL en premium
+  // au-dessus POC et sous VAH), risque <= 3 USD, ratio >= 1,5.
+  // Flux fortement contraire fait chuter le score sous le seuil,
+  // refus nommé. Liquidité H1 contraire nommée, pas veto : un
+  // sweep haut explique justement le retracement vers un FVG BUY.
+  {
+    const z = suiviFvg?.zone;
+    if (z && (suiviFvg.etat === "retracement" || suiviFvg.etat === "50-sans-rejet")) {
+      const sens = z.sens;
+      const entree = z.milieu;
+      const bonCotePrix = sens === "BUY" ? entree < price : entree > price;
+      const distance = Math.abs(price - entree);
+      const pocVp = Number(profil?.poc), vaLowVp = Number(profil?.vaLow), vaHighVp = Number(profil?.vaHigh);
+      const vpLisible = [pocVp, vaLowVp, vaHighVp].every(Number.isFinite);
+      const vpCoherent = vpLisible && (sens === "BUY"
+        ? entree >= vaLowVp && entree <= pocVp
+        : entree <= vaHighVp && entree >= pocVp);
+      if (!bonCotePrix) {
+        refus.push(`FVG ${z.timeframe} ${sens} 50 % à ${fmt(entree)} non entamé en pending : prix ${fmt(price)} déjà du mauvais côté du niveau, rejet confirmé à attendre, pas d'entrée limite derrière le prix`);
+      } else if (distance > pendingMax) {
+        refus.push(`FVG ${z.timeframe} ${sens} 50 % à ${fmt(entree)} non entamé en pending : distance prix ${fmt(price)} = ${fmt(distance)} > maximum pending ${fmt(pendingMax)}, préparation nommée, pending posé quand le prix se rapproche`);
+      } else if (!vpCoherent) {
+        refus.push(`FVG ${z.timeframe} ${sens} 50 % à ${fmt(entree)} non entamé en pending : Volume Profile non cohérent ou illisible pour un pending ${sens} (VAL ${vpLisible ? fmt(vaLowVp) : "illisible"}, POC ${vpLisible ? fmt(pocVp) : "illisible"}, VAH ${vpLisible ? fmt(vaHighVp) : "illisible"} ; BUY exige entrée entre VAL et POC, SELL entre POC et VAH, paramètres inchangés)`);
+      } else {
+        ajouter({ signal: sens, agentDeclencheur: `Liquidité Hunter FVG ${z.timeframe} 50 % pending`, score: 75,
+          pendingRetracement: true, pendingH1Fvg50: z.timeframe === "H1",
+          entry: entree, sl: sens === "BUY" ? z.bas : z.haut,
+          notes: [suiviFvg.texte,
+            `pending limite au 50 % du FVG ${z.timeframe} ${fmt(z.bas)}–${fmt(z.haut)} avant le mouvement, distance prix ${fmt(distance)} <= ${fmt(pendingMax)}, rejet pas encore confirmé : le pending attend le prix au bon endroit, stop au-delà du FVG`,
+            `Volume Profile cohérent : entrée ${fmt(entree)} ${sens === "BUY" ? `en discount entre VAL ${fmt(vaLowVp)} et POC ${fmt(pocVp)}` : `en premium entre POC ${fmt(pocVp)} et VAH ${fmt(vaHighVp)}`}, VA70 paramètres inchangés`,
+            liquidite ? (liquidite.ok && liquidite.sens === sens
+              ? `liquidité H1 alignée ${sens} : ${liquidite.texte}`
+              : `liquidité H1 ${liquidite.ok ? `contraire ${liquidite.sens}` : "non confirmée"} nommée, pas veto unique : ${liquidite.texte}`) : "liquidité H1 non fournie ce cycle, nommée",
+          ] });
+      }
+    }
+  }
+  // 3. Zone seule en rejet : FVG ou order block qui a raison.
   for (const [nom, suivi] of [["FVG", suiviFvg], ["order block", suiviOb]]) {
     const z = suivi?.zone;
     if (!z || suivi.etat !== "rejet") continue;
@@ -785,7 +838,7 @@ function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, s
     ajouter({ signal: sens, agentDeclencheur: `Liquidité Hunter ${nom} rejet`, score: 72,
       entry: price, sl, notes: [suivi.texte] });
   }
-  // 3. Volume Profile : rejet VAL/VAH ou reprise POC, bougie M5
+  // 4. Volume Profile : rejet VAL/VAH ou reprise POC, bougie M5
   // fermée de continuation. Le profil compte, paramètres intacts.
   const m5 = (candlesM5 || []).filter((c) => c && [c.open, c.high, c.low, c.close].every((x) => Number.isFinite(Number(x))));
   const derniere = m5[m5.length - 1], avant = m5[m5.length - 2];
@@ -817,16 +870,19 @@ function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, s
         notes: [`perte du POC jaune ${fmt(poc)} en clôture M5`] });
     }
   }
-  if (!candidats.length) return null;
+  if (!candidats.length) {
+    return { signal: "NO_TRADE", opportuniteAgent: false, refusAgent: refus,
+      reasonRefusAgent: `Opportunité agent fusionnée non entamée ce cycle : ${refus.length ? refus.join(" ; ") : "aucun déclencheur agent réel (pas de préparation alignée, pas de FVG en retracement cohérent, pas de rejet zone/Volume Profile), rien d'inventé"}.` };
+  }
   candidats.sort((a, b) => b.score - a.score);
   const c = candidats[0];
   const heure = new Date().toLocaleString("fr-FR", { timeZone: "Pacific/Tahiti" });
   return {
     signal: c.signal, phase: `Opportunité agent ${etiquette}`, opportuniteAgent: true,
-    agentDeclencheur: c.agentDeclencheur, pendingRetracement: Boolean(c.pendingRetracement),
+    agentDeclencheur: c.agentDeclencheur, pendingRetracement: Boolean(c.pendingRetracement), pendingH1Fvg50: Boolean(c.pendingH1Fvg50),
     score: c.score, entry: Number(c.entry.toFixed(decimales)), sl: Number(c.sl.toFixed(decimales)),
     tp: Number(c.tp.toFixed(decimales)), rr: Number(c.rr.toFixed(2)),
-    reason: `AGENT_DECLENCHEUR=${c.agentDeclencheur} | ${etiquette} ${c.signal} score ${c.score}/100${c.contre ? " contre sens principal, seuil exceptionnel 85 franchi" : ""} : ${c.notes.join(" ; ")}. Entrée ${fmt(c.entry)}${c.pendingRetracement ? " (pending MT5 15 min)" : " immédiate"}, stop ${fmt(c.sl)}, objectif ${fmt(c.tp)} ratio 1:${c.rr.toFixed(2)}, risque estimé ${c.risqueUsd.toFixed(2)} USD <= 3 USD, heure Tahiti ${heure}. Position démo d'apprentissage : résultat et leçon auto-correction journalisés après fermeture, break-even 50 % vers objectif et trailing 65 % existants protègent si ça avance, aucune promesse de gain.`,
+    reason: `AGENT_DECLENCHEUR=${c.agentDeclencheur} | ${etiquette} ${c.signal} score ${c.score}/100${c.contre ? " contre sens principal, seuil exceptionnel 85 franchi" : ""} : ${c.notes.join(" ; ")}. Entrée ${fmt(c.entry)}${c.pendingRetracement ? ` (pending MT5 ${c.pendingH1Fvg50 ? "60" : "15"} min${c.pendingH1Fvg50 ? ", PENDING_H1_FVG50=1" : ""})` : " immédiate"}, stop ${fmt(c.sl)}, objectif ${fmt(c.tp)} ratio 1:${c.rr.toFixed(2)}, risque estimé ${c.risqueUsd.toFixed(2)} USD <= 3 USD, heure Tahiti ${heure}. Position démo d'apprentissage : résultat et leçon auto-correction journalisés après fermeture, break-even 50 % vers objectif et trailing 65 % existants protègent si ça avance, aucune promesse de gain.`,
   };
 }
 
@@ -1244,7 +1300,8 @@ export function RobotsProvider({ children }) {
     const rr = Math.abs(tp - entry) / Math.abs(entry - sl);
     if (rr < 1.5) return { ok: false, report: `Signal ${info.signal} bloqué : ratio 1:${rr.toFixed(2)} < 1:1,5.` };
     const ecart = Math.abs(entry - prixReel) / prixReel;
-    const pendingOk = info.pendingRetracement && Math.abs(entry - prixReel) <= (prixReel > 10000 ? 500 : 5)
+    const pendingMaxSniper = prixReel > 10000 ? 500 : info.pendingH1Fvg50 ? 20 : 5;
+    const pendingOk = info.pendingRetracement && Math.abs(entry - prixReel) <= pendingMaxSniper
       && (info.signal === "BUY" ? entry < prixReel : entry > prixReel);
     if (ecart > 0.005 && !pendingOk) return { ok: false, report: `Signal ${info.signal} bloqué : entrée ${entry} trop loin du prix réel ${prixReel} et pas un retracement pending tenable.` };
     return { ok: true, report: `Validation finale OK : ${info.signal} entrée ${entry}, SL ${sl}, TP ${tp}, ratio 1:${rr.toFixed(1)}. BVS confirmation proportionnée + exécuteur argent/démo sur le PC.` };
@@ -1635,10 +1692,14 @@ export function RobotsProvider({ children }) {
           etiquette: "Or", preparation: preparationOr, confM5: confM5Or,
           suiviFvg: suiviFvgOr, suiviOb: suiviObOr, profil: flux,
           fluxSens: flux.ok ? sensDepuisBiais(flux.sens) : null, fluxForce: Math.abs(Number(flux.biais) || 0),
-          candlesM5, price: priceData.price, risqueParPoint: 1, pendingMax: 5,
-          sensAutorise: tendanceDaily.sensAutorise, decimales: 2,
+          candlesM5, price: priceData.price, risqueParPoint: 1, pendingMax: 20,
+          sensAutorise: tendanceDaily.sensAutorise, decimales: 2, liquidite: liquiditeOr,
         });
-        if (opportuniteOr) goldInfo = { ...goldInfo, ...opportuniteOr, reason: `${opportuniteOr.reason} | Stratégies en attente ce cycle : ${goldInfo.reason}` };
+        if (opportuniteOr.signal === "BUY" || opportuniteOr.signal === "SELL") {
+          goldInfo = { ...goldInfo, ...opportuniteOr, reason: `${opportuniteOr.reason} | Stratégies en attente ce cycle : ${goldInfo.reason}` };
+        } else if (opportuniteOr.reasonRefusAgent) {
+          goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${opportuniteOr.reasonRefusAgent}` };
+        }
       }
       if ((goldInfo.signal === "BUY" || goldInfo.signal === "SELL") && !goldInfo.opportuniteAgent) {
         const confirmation = fluxConfirmeSignal(flux, goldInfo.signal);
@@ -1912,11 +1973,11 @@ export function RobotsProvider({ children }) {
         && (sens === "BUY" || sens === "SELL") && sens !== tendanceDaily.sensAutorise);
       const rapportsOr = {
         risk: { status: risque.approved ? "ok" : "veto", report: `${texteCorrectionOr ? `${risque.reason} | ${texteCorrectionOr}` : risque.reason} | ${rappelDaily}` },
-        data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}${heureTahiti(derniereM5Or?.time) ? `, dernière M5 ${heureTahiti(derniereM5Or.time)} Polynésie` : ""}, prix ${priceData.price} | ${rappelDaily}` },
+        data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}${heureTahiti(derniereM5Or?.time) ? `, dernière M5 fermée ouverte à ${heureTahiti(derniereM5Or.time)} Polynésie, clôturée à ${heureTahiti(new Date(Date.parse(derniereM5Or.time) + 300000).toISOString())} (bougie en formation exclue des lectures, prix LIVE séparé : l'heure d'ouverture n'est pas un retard de données)` : ""}, prix ${priceData.price} | ${rappelDaily}` },
         news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: `${news.reason} | ${rappelDaily}` },
         liquidity: { status: liquiditeOr.ok && !candidatContraireDaily(liquiditeOr.sens) ? "ok" : "idle", report: `${liquiditeOr.texte} | ${texteHunter} | ${veilleOr.texte} | ${phasesOr.texte}` },
         volume: flux.ok
-          ? { status: volumeSniperOr.sniperSignal && !candidatContraireDaily(volumeSniperOr.sniperSignal) ? "ok" : "idle", report: `${flux.texteVolumeProfile} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc} | Absorption M15 (estimé — XM) : volume dernière bougie ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` }
+          ? { status: volumeSniperOr.sniperSignal && !candidatContraireDaily(volumeSniperOr.sniperSignal) ? "ok" : "idle", report: `${flux.texteVolumeProfile} ; VWAP 24h indicateurs=${indicators.vwap} POC 24h indicateurs (24 bougies H1, source différente du POC profil agent Order Flow calculé sur les bougies M5 lues ci-dessus)=${indicators.poc} | Absorption M15 (estimé — XM) : volume dernière bougie ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` }
           : { status: "idle", report: `${flux.raison} | Absorption M15 (estimé — XM) : volume ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` },
         // Journal des presque-trades refusés (30 décembre 2026) :
         // sans SQL nouveau, la dernière raison de refus complète
@@ -1925,7 +1986,7 @@ export function RobotsProvider({ children }) {
         strategie: flux.ok
           ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` }
           : { status: "idle", report: `${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` },
-        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte} | Validation H1 seule Or : ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${liquiditeOr.texte} | ${preparationOr.texte} | ${confM5Or.texte}${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + ` | ${phasesOr.texte}` + texteCorrespondanceMarket },
+        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h indicateurs ${indicators.vwap}, POC 24h indicateurs (24 bougies H1, source différente du POC profil du graphique selon timeframe affiché et du POC agent Order Flow sur bougies M5 lues) ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte} | Validation H1 seule Or : ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${liquiditeOr.texte} | ${preparationOr.texte} | ${confM5Or.texte}${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + ` | ${phasesOr.texte}` + texteCorrespondanceMarket },
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2, tendanceDaily.sensAutorise, "XAUUSD", battementRef.current),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${sniperOr.report} ${(goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? etiquetteDaily(goldInfo.signal, "Signal validé", Boolean(goldInfo.fusionDailyIct)) : rappelDaily}` },
       };
@@ -2129,7 +2190,11 @@ export function RobotsProvider({ children }) {
           sensAutorise: petitBtc.regime === "HAUSSIER" ? "BUY" : petitBtc.regime === "BAISSIER" ? "SELL" : null,
           decimales: 0,
         });
-        if (opportuniteBtc) btcInfo = { ...btcInfo, ...opportuniteBtc, reason: `${opportuniteBtc.reason} | Stratégies en attente ce cycle : ${btcInfo.reason}` };
+        if (opportuniteBtc.signal === "BUY" || opportuniteBtc.signal === "SELL") {
+          btcInfo = { ...btcInfo, ...opportuniteBtc, reason: `${opportuniteBtc.reason} | Stratégies en attente ce cycle : ${btcInfo.reason}` };
+        } else if (opportuniteBtc.reasonRefusAgent) {
+          btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${opportuniteBtc.reasonRefusAgent}` };
+        }
       }
       const strategieBtcNom = btcInfo.opportuniteAgent && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
         ? `AGENT BTC ${btcInfo.agentDeclencheur}`
