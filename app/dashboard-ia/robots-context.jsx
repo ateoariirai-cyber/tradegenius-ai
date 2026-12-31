@@ -1310,7 +1310,22 @@ export function RobotsProvider({ children }) {
   }, []);
 
   const envoyerSignalValide = useCallback(async (sig) => {
-    const signalKey = [sig.symbol, sig.source, sig.signal, sig.price, sig.sl, sig.tp].join("|");
+    // Chaîne jusqu'à MT5 (30/12/2026 soir) : un pending refusé par
+    // l'exécuteur (FAILED, ex. spread) ne doit pas mourir en silence.
+    // L'anti-doublon des pendings robot est par tranche de 5 minutes :
+    // si la décision tient toujours, le signal repart et l'exécuteur
+    // réessaie ; son garde anti-doublon MT5 empêche tout doublon si
+    // l'ordre en attente est déjà posé. Un signal EXECUTED récent aux
+    // mêmes niveaux bloque tout renvoi.
+    const estPendingRobot = sig.source !== "MANUAL" && /PENDING_H1_FVG50=1|pending MT5/.test(String(sig.commentaire || ""));
+    if (estPendingRobot) {
+      const dejaExecute = (signauxRef.current[sig.symbol] || []).some((s) =>
+        s.status === "EXECUTED" && Math.abs(Number(s.prix_entree) - Number(sig.price)) < 0.01
+        && Date.now() - new Date(s.cree_le).getTime() < 70 * 60000);
+      if (dejaExecute) return;
+    }
+    const signalKey = [sig.symbol, sig.source, sig.signal, sig.price, sig.sl, sig.tp,
+      estPendingRobot ? Math.floor(Date.now() / 300000) : ""].join("|");
     // Anti-doublon propre à chaque robot ET à chaque origine :
     // le manuel en parallèle n'est jamais bloqué par le dernier
     // signal robot, ni l'inverse (validé le 30 décembre 2026).

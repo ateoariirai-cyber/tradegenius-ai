@@ -243,7 +243,7 @@ export default function OrderFlowChart({ symbol, info, livePrice, overlay = null
 
   useEffect(() => {
     charger();
-    const iv = setInterval(charger, 10000);
+    const iv = setInterval(charger, 3000) // bougie en cours temps réel (30/12/2026 soir);
     return () => clearInterval(iv);
   }, [charger]);
 
@@ -274,7 +274,18 @@ export default function OrderFlowChart({ symbol, info, livePrice, overlay = null
     );
   }
 
-  const toutes = data.candles;
+  // Bougie en cours temps réel façon TradingView (30/12/2026 soir,
+  // demande d'Ariirai « le graphique reste figé ») : la dernière
+  // bougie affichée suit le prix LIVE (clôture = prix actuel,
+  // haut/bas étendus). AFFICHAGE seulement : la décision des agents
+  // reste sur bougies fermées, rien n'est inventé, le prix vient du
+  // flux LIVE déjà affiché dans l'en-tête.
+  const prixLiveNum = livePrice && Number.isFinite(Number(livePrice)) ? Number(livePrice) : null;
+  const toutes = prixLiveNum != null && data.candles.length
+    ? data.candles.map((c, i) => i === data.candles.length - 1
+      ? { ...c, close: prixLiveNum, high: Math.max(c.high, prixLiveNum), low: Math.min(c.low, prixLiveNum) }
+      : c)
+    : data.candles;
   totalRef.current = toutes.length;
   const nbVisible = Math.min(vue.nb, toutes.length);
   const decalage = Math.min(vue.decalage, Math.max(toutes.length - nbVisible, 0));
