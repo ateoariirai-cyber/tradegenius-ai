@@ -47,6 +47,7 @@ import { PARAMETRES_ORDER_FLOW, texteParametresOrderFlow } from "../../lib/order
 import { construireFusionEquipe, appliquerFusionRapports } from "../../lib/fusion-agents";
 import { chargerOrderFlowBtc } from "../../lib/btc-orderflow";
 import { analyserPhasesAmdMultiTimeframes } from "../../lib/amd-phases-multitimeframe";
+import { verdictHorsAnnonce, ligneMesureDecision, TEXTE_VOIX_UNIQUES_OR } from "../../lib/decision-roles";
 
 export const ROBOT_OR = "XAUUSD";
 export const ROBOT_BTC = "BTCUSD";
@@ -1673,7 +1674,43 @@ export function RobotsProvider({ children }) {
       } else if (news.blocked) {
         texteAnnonceOr = "annonce : pas de consensus, aucun candidat validé à faire voter les 9 agents.";
       }
-      const veto = !risque.approved || goldInfo.signal === "NO_TRADE";
+      let veto = !risque.approved || goldInfo.signal === "NO_TRADE";
+
+      // Simplification validée par Ariirai le 30 décembre 2026 :
+      // hors annonce, trois rôles clairs — sens (daily), déclencheur
+      // (AMD/ICT/manipulation/distribution), garde-fous (données
+      // fraîches, risque, calendrier, Sniper). Volume Sniper et
+      // Trailing confirment et expliquent, sans veto en plus ; flux
+      // estimé XM = une seule voix Order Flow (poids plafonné 15),
+      // niveaux/phases = une seule voix Liquidity Hunter. Pendant
+      // une annonce, le consensus 9/9 + 85 % ci-dessus reste seul
+      // juge, inchangé. ICT exceptionnel contre daily déjà validé
+      // garde son sens. Aucun critère baissé quand les agents ne
+      // sont pas d'accord ; exécution rapide quand ils le sont.
+      const sensAutoriseRolesOr = goldInfo.fusionDailyIct
+        && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")
+        ? goldInfo.signal : tendanceDaily.sensAutorise;
+      const verdictRolesOr = news.blocked ? null : verdictHorsAnnonce({
+        sensAutorise: sensAutoriseRolesOr,
+        sensSignal: (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? goldInfo.signal : null,
+        declencheurOk: goldInfo.signal === "BUY" || goldInfo.signal === "SELL",
+        gardeFous: [
+          { nom: "Data Engine", veto: priceData.status !== "LIVE", raison: `données XM ${priceData.status}` },
+          { nom: "Risk Guardian", veto: !risque.approved, raison: risque.reason },
+          { nom: "News Intelligence", veto: false, raison: news.reason },
+          { nom: "Sniper Entry", veto: !sniperOr.ok && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL"), raison: sniperOr.report },
+        ],
+        confirmations: [
+          { nom: "Volume Sniper", sens: volumeSniperOr.sniperSignal || null },
+          { nom: "Trailing Stop", sens: null },
+        ],
+      });
+      if (verdictRolesOr && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
+        goldInfo = verdictRolesOr.ok
+          ? { ...goldInfo, reason: `${goldInfo.reason} | Rôles hors annonce : ${verdictRolesOr.texte} ${TEXTE_VOIX_UNIQUES_OR}` }
+          : { ...goldInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: `Rôles hors annonce : ${verdictRolesOr.texte} Setup vu mais non tradé : ${goldInfo.reason}` };
+        veto = !risque.approved || goldInfo.signal === "NO_TRADE";
+      }
 
       // Repères dessinés sur le graphique Or (29 décembre 2026,
       // demande d'Ariirai : « il faut qu'il dessine d'abord le
@@ -1773,6 +1810,8 @@ export function RobotsProvider({ children }) {
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2, tendanceDaily.sensAutorise, "XAUUSD", battementRef.current),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${sniperOr.report} ${(goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? etiquetteDaily(goldInfo.signal, "Signal validé", Boolean(goldInfo.fusionDailyIct)) : rappelDaily}` },
       };
+      rapportsOr.volume = { ...rapportsOr.volume, report: `${rapportsOr.volume.report} | Rôle confirmation seulement : ${TEXTE_VOIX_UNIQUES_OR}` };
+      rapportsOr.market = { ...rapportsOr.market, report: `${rapportsOr.market.report} | Rôle sens daily ; niveaux/phases en rapport seulement, voix Liquidity Hunter.` };
       if (texteAnnonceOr) {
         for (const cle of Object.keys(rapportsOr)) rapportsOr[cle] = { ...rapportsOr[cle], report: `${rapportsOr[cle].report} | ${texteAnnonceOr}` };
         if (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") rapportsOr.news = { ...rapportsOr.news, status: "ok" };
@@ -1811,10 +1850,22 @@ export function RobotsProvider({ children }) {
       patchRobot(ROBOT_OR, {
         cycle: {
           action: goldInfo.signal, signal: goldInfo.signal,
-          logs: [`[AMD Gold] : ${goldInfo.signal} — ${goldInfo.reason}`, `[Fusion Or] ${fusionOr.verdict}`],
+          logs: [`[AMD Gold] : ${goldInfo.signal} — ${goldInfo.reason}`, `[Fusion Or] ${fusionOr.verdict}`, `[Rôles Or] ${news.blocked ? "annonce : consensus 9/9 seul juge" : verdictRolesOr.texte}`],
         },
       });
       await ecrireRapportsAgents("XAUUSD", rapportsOrFusionnes);
+      // Mesure agent par agent : ligne journal decision_roles,
+      // lectures réelles du cycle, aucun résultat inventé.
+      await ecrireRapportAgent("decision_roles", "Décision rôles Or", "XAUUSD",
+        veto ? "idle" : "ok",
+        ligneMesureDecision({
+          equipe: "OR", signal: goldInfo.signal,
+          sensAutorise: sensAutoriseRolesOr,
+          verdict: news.blocked
+            ? { ok: goldInfo.signal === "BUY" || goldInfo.signal === "SELL", bloqueurs: goldInfo.signal === "NO_TRADE" ? [texteAnnonceOr || "annonce sans consensus"] : [], notes: [] }
+            : verdictRolesOr,
+          lectures: Object.values(lecturesOr), annonce: news.blocked,
+        }));
 
       if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") && !posRobotOr.ouverte) {
         await envoyerSignalValide({
@@ -2073,6 +2124,33 @@ export function RobotsProvider({ children }) {
       } else if (newsBtc.blocked) {
         texteAnnonceBtc = "annonce : pas de consensus, aucun candidat validé à faire voter les 9 agents.";
       }
+      // Simplification validée par Ariirai le 30 décembre 2026 :
+      // hors annonce, sens H4, déclencheur cassure/retest ou petit
+      // trade, garde-fous données/risque/calendrier/validation ;
+      // Trailing confirme sans veto en plus. Petit trade
+      // contre-tendance exceptionnel déjà validé garde son sens.
+      // Pendant une annonce, consensus 9/9 + 85 % inchangé.
+      const sensAutoriseRolesBtc = btcInfo.btcPetitTrade && btcInfo.contreTendance
+        && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
+        ? btcInfo.signal : sensBtc;
+      const verdictRolesBtc = newsBtc.blocked ? null : verdictHorsAnnonce({
+        sensAutorise: sensAutoriseRolesBtc,
+        sensSignal: (btcInfo.signal === "BUY" || btcInfo.signal === "SELL") ? btcInfo.signal : null,
+        declencheurOk: btcInfo.signal === "BUY" || btcInfo.signal === "SELL",
+        gardeFous: [
+          { nom: "Data Binance", veto: priceData.status !== "LIVE", raison: `données Binance ${priceData.status}` },
+          { nom: "Risk BTC", veto: !risque.approved, raison: risque.reason },
+          { nom: "News BTC", veto: false, raison: newsBtc.reason },
+          { nom: "Validation Finale BTC", veto: !validationBtc.ok && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL"), raison: validationBtc.report },
+        ],
+        confirmations: [{ nom: "Trailing BTC", sens: null }],
+      });
+      if (verdictRolesBtc && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
+        btcInfo = verdictRolesBtc.ok
+          ? { ...btcInfo, reason: `${btcInfo.reason} | Rôles hors annonce : ${verdictRolesBtc.texte}` }
+          : { ...btcInfo, signal: "NO_TRADE", entry: null, sl: null, tp: null, reason: `Rôles hors annonce : ${verdictRolesBtc.texte} Setup vu mais non tradé : ${btcInfo.reason}` };
+        veto = !risque.approved || btcInfo.signal === "NO_TRADE";
+      }
       const rapportsBtc = {
         risk: { status: risque.approved ? "ok" : "veto", report: `${texteCorrectionBtc ? `${risque.reason} | ${texteCorrectionBtc}` : risque.reason} Risque plafonné à 3 USD robot et 3 USD manuel, total ouvert 6 USD, une position robot et une manuelle en parallèle par symbole, arrêt après 2 pertes : principale et petit trade BTC sous les mêmes protections, manuel jamais bloqué par les agents.` },
         data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}${heureTahiti(candlesM5[candlesM5.length - 1]?.time) ? `, dernière M5 ${heureTahiti(candlesM5[candlesM5.length - 1].time)} Polynésie` : ""}, prix ${priceData.price.toFixed(0)}.${deltaM15Btc}` },
@@ -2119,6 +2197,16 @@ export function RobotsProvider({ children }) {
       });
       const rapportsBtcFusionnes = appliquerFusionRapports(rapportsBtc, lecturesBtc, fusionBtc);
       ecrireRapportsBtc(rapportsBtcFusionnes);
+      await ecrireRapportAgent("decision_roles", "Décision rôles BTC", "BTCUSD",
+        veto ? "idle" : "ok",
+        ligneMesureDecision({
+          equipe: "BTC", signal: btcInfo.signal,
+          sensAutorise: sensAutoriseRolesBtc,
+          verdict: newsBtc.blocked
+            ? { ok: btcInfo.signal === "BUY" || btcInfo.signal === "SELL", bloqueurs: btcInfo.signal === "NO_TRADE" ? [texteAnnonceBtc || "annonce sans consensus"] : [], notes: [] }
+            : verdictRolesBtc,
+          lectures: Object.values(lecturesBtc), annonce: newsBtc.blocked,
+        }));
 
       // Position ouverte BTC transmise au graphique (affichage
       // seulement, même mémoire que le rapport Trailing BTC).
@@ -2140,7 +2228,7 @@ export function RobotsProvider({ children }) {
         cycle: {
           action: btcInfo.signal,
           signal: btcInfo.signal,
-          logs: [`[${strategieBtcNom}] : ${btcInfo.signal} — ${btcInfo.reason}`, `[Fusion BTC] ${fusionBtc.verdict}`],
+          logs: [`[${strategieBtcNom}] : ${btcInfo.signal} — ${btcInfo.reason}`, `[Fusion BTC] ${fusionBtc.verdict}`, `[Rôles BTC] ${newsBtc.blocked ? "annonce : consensus 9/9 seul juge" : verdictRolesBtc.texte}`],
         },
       });
 
