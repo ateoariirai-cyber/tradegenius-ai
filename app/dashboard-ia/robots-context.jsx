@@ -699,10 +699,16 @@ function liquiditeH1Or(candles1h, veille) {
 // 50 % du FVG, c'est le prix qui traverse le 50 % contre le sens
 // et continue : stop juste au-delà du 50 %, à 0,75 x ATR M5
 // (bruit M5 réel), plancher 80 % du plafond pour que le spread et le bruit
-// ne mange pas tout, plafond risque 3 USD au lot minimum. Si la
-// volatilité M5 exige plus que le plafond, refus nommé, pas de
-// stop rapproché au hasard. Si l'extrême de zone est plus proche
-// que ce stop, il reste le stop technique.
+// ne mange pas tout, plafond risque 3 USD au lot minimum. Si
+// 0,75 x ATR dépasse légèrement le plafond, la distance est
+// plafonnée au plafond (risque 3 USD exact, jamais plus) au
+// lieu de refuser une petite opportunité cohérente pour quelques
+// centimes (30 décembre 2026, 20 h 24 : 3,16 refusé pour 0,16).
+// Refus nommé seulement si la volatilité est vraiment excessive :
+// 0,75 x ATR > 2 x plafond (Or : > 6,00, ATR M5 > 8,00 ; BTC :
+// > 600, ATR M5 > 800), là le stop plafonné serait à moins de la
+// moitié du bruit M5, dans le bruit. Si l'extrême de zone est
+// plus proche que ce stop, il reste le stop technique.
 function stopInvalidationProche({ entree, sens, candlesM5, risqueParPoint, extremeZone = null, decimales = 2 }) {
   const fmt = (x) => Number(x).toFixed(decimales);
   const bougies = (candlesM5 || []).filter((c) => c && c.closed !== false
@@ -719,17 +725,18 @@ function stopInvalidationProche({ entree, sens, candlesM5, risqueParPoint, extre
     return { ok: false, raison: `stop d'invalidation proche non valide : ATR M5 illisible (${trs.length} bougie(s) M5 fermée(s) exploitable(s)), pas de stop inventé` };
   }
   const distanceBrute = 0.75 * atr;
-  if (distanceBrute > distanceMax) {
-    return { ok: false, atr, raison: `stop d'invalidation proche non valide : volatilité M5 trop forte, 0,75 x ATR M5 = ${fmt(distanceBrute)} > plafond risque ${fmt(distanceMax)} (3 USD au lot minimum), pending refusé nommé plutôt que stop dans le bruit` };
+  if (distanceBrute > distanceMax * 2) {
+    return { ok: false, atr, raison: `stop d'invalidation proche non valide : volatilité M5 vraiment excessive, 0,75 x ATR M5 = ${fmt(distanceBrute)} > 2 x plafond risque ${fmt(distanceMax * 2)} (plafond ${fmt(distanceMax)} pour 3 USD au lot minimum), stop plafonné à moins de la moitié du bruit M5, pending refusé nommé plutôt que stop dans le bruit` };
   }
-  const distance = Math.max(distanceBrute, distanceMax * 0.8);
+  const plafonnee = distanceBrute > distanceMax;
+  const distance = Math.min(Math.max(distanceBrute, distanceMax * 0.8), distanceMax);
   let sl = sens === "BUY" ? entree - distance : entree + distance;
   if (Number.isFinite(Number(extremeZone))) {
     const extreme = Number(extremeZone);
     if (sens === "BUY" ? extreme < entree && extreme > sl : extreme > entree && extreme < sl) sl = extreme;
   }
   return { ok: true, sl, atr, distance: Math.abs(entree - sl),
-    texte: `stop d'invalidation proche ${fmt(sl)} juste au-delà du 50 % contre le sens (0,75 x ATR M5 ${fmt(atr)}, écart ${fmt(Math.abs(entree - sl))} <= plafond ${fmt(distanceMax)} pour 3 USD${Number.isFinite(Number(extremeZone)) ? `, extrême de zone lointain ${fmt(extremeZone)} non utilisé comme stop` : ""})` };
+    texte: `stop d'invalidation proche ${fmt(sl)} juste au-delà du 50 % contre le sens (0,75 x ATR M5 ${fmt(atr)} = ${fmt(distanceBrute)}${plafonnee ? ` plafonné à ${fmt(distanceMax)} au lieu de refuser pour ${fmt(distanceBrute - distanceMax)}` : ""}, écart ${fmt(Math.abs(entree - sl))} <= plafond ${fmt(distanceMax)} pour 3 USD${Number.isFinite(Number(extremeZone)) ? `, extrême de zone lointain ${fmt(extremeZone)} non utilisé comme stop` : ""})` };
 }
 
 // Préparation d'ouverture : FVG frais suivi + order block en
