@@ -46,6 +46,7 @@ import { calculerVolumeProfileDeltaBtc } from "../../lib/volume-profile-parametr
 import { PARAMETRES_ORDER_FLOW, texteParametresOrderFlow } from "../../lib/orderflow-parametres";
 import { construireFusionEquipe, appliquerFusionRapports } from "../../lib/fusion-agents";
 import { chargerOrderFlowBtc } from "../../lib/btc-orderflow";
+import { analyserPhasesAmdMultiTimeframes } from "../../lib/amd-phases-multitimeframe";
 
 export const ROBOT_OR = "XAUUSD";
 export const ROBOT_BTC = "BTCUSD";
@@ -170,6 +171,13 @@ function positionsOuvertesGraphique(signaux, symbol, battement) {
 
 function positionOuverteGraphique(signaux, symbol, battement) {
   return positionsOuvertesGraphique(signaux, symbol, battement)[0] || null;
+}
+
+function positionRobotOuverte(signaux, symbol, battement) {
+  const etat = etatPositionMt5(signaux, symbol, battement);
+  const robot = (signaux || []).find((x) => x.status === "EXECUTED" && !x.closed_at
+    && String(x.strategy || "").toUpperCase() !== "MANUAL") || null;
+  return { ouverte: Boolean(robot && etat.verifiable && etat.nombre >= 1), robot, etat };
 }
 
 function rapportTrailing(signaux, prix, decimales, sensAutoriseDaily = null, symbol = "XAUUSD", battement = null) {
@@ -864,6 +872,7 @@ export function RobotsProvider({ children }) {
   // AMD : un seul trade par session (Londres puis New York).
   const amdSessionRef = useRef(null);
   const ictJourRef = useRef({ date: null, count: 0 });
+  const fermetureManipulationRef = useRef(new Set());
 
   useEffect(() => { controlsRef.current = agentControls; }, [agentControls]);
   useEffect(() => { balanceRef.current = xmBalance; }, [xmBalance]);
@@ -1099,7 +1108,7 @@ export function RobotsProvider({ children }) {
       stop_loss: sig.sl,
       take_profit: sig.tp,
       status: "VALIDATED",
-      commentaire_ia: `Auto-validé par ${sig.source} — ${sig.symbol} ${sig.signal} à ${sig.price} SCORE_PCT=${sig.scorePct != null ? Math.round(sig.scorePct) : ""}`,
+      commentaire_ia: `Auto-validé par ${sig.source} — ${sig.symbol} ${sig.signal} à ${sig.price} SCORE_PCT=${sig.scorePct != null ? Math.round(sig.scorePct) : ""}${sig.commentaire ? ` | ${sig.commentaire}` : ""}`,
     }]);
     if (error) throw error;
     lastSignalKeyRef.current[cleAntiDoublon] = signalKey;
@@ -1379,6 +1388,33 @@ export function RobotsProvider({ children }) {
         decimales: 2, etiquette: "Or", risqueParPoint: 1, liquidite: liquiditeOr,
       });
       const confM5Or = confirmationM5(candlesM5, preparationOr.sens, 2, preparationOr);
+      // Phases AMD M5/M15/H1 (validé par Ariirai le 30 décembre
+      // 2026) : accumulation, manipulation et distribution
+      // visualisées sur les trois timeframes, BUY et SELL. H1
+      // garde la tête/priorité, M15 prépare, M5 exécute vite ;
+      // conflit supérieur contraire nommé et bloquant pour le
+      // candidat inférieur. Lecture partagée par les 9 agents.
+      const phasesOr = analyserPhasesAmdMultiTimeframes({
+        candlesM5, candlesM15, candles1h, price: priceData.price,
+      });
+      // Fermeture automatique du trade de manipulation au retour
+      // confirmé dans l'accumulation : commande dédiée, une seule
+      // fois par signal, l'exécuteur PC ne ferme que la position
+      // robot étiquetée manipulation. Le manuel n'est jamais touché.
+      const posRobotOr = positionRobotOuverte(signauxRef.current.XAUUSD, "XAUUSD", battementRef.current);
+      let texteFermetureManipulation = "";
+      if (posRobotOr.ouverte && String(posRobotOr.robot.strategy || "").toUpperCase().includes("MANIPULATION")) {
+        const retour = phasesOr.retours.find((x) => x.sens === posRobotOr.robot.type_signal);
+        if (retour && !fermetureManipulationRef.current.has(posRobotOr.robot.id)) {
+          fermetureManipulationRef.current.add(posRobotOr.robot.id);
+          const { error: erreurFermeture } = await supabase.from("trade_commands").insert([
+            { command: "CLOSE_MANIPULATION", symbol: "XAUUSD", status: "PENDING" },
+          ]);
+          texteFermetureManipulation = erreurFermeture
+            ? `Retour ${retour.timeframe} confirmé dans l'accumulation (niveau ${retour.niveau.toFixed(2)}, il y a ${retour.age} bougie(s)) mais commande de fermeture manipulation refusée par la base (${erreurFermeture.message}) : fermeture automatique non prouvée, vérifier MT5.`
+            : `Retour ${retour.timeframe} confirmé dans l'accumulation (niveau ${retour.niveau.toFixed(2)}, il y a ${retour.age} bougie(s)) : fermeture automatique du trade de manipulation demandée à l'exécuteur PC, puis attente de la distribution.`;
+        }
+      }
       // Stratégie principale Or : AMD (accumulation, manipulation,
       // distribution), sessions de Londres et New York.
       let goldInfo = evaluateAmdGold({
@@ -1431,6 +1467,29 @@ export function RobotsProvider({ children }) {
           goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${ict.reason}` };
         }
       }
+      // Trade manipulation/distribution M5/M15/H1 : seulement si
+      // AMD principal et ICT ne donnent pas déjà un signal, et
+      // seulement sans position robot déjà ouverte (aucun doublon
+      // par symbole ; manuel parallèle inchangé). Manipulation
+      // BUY/SELL dans les deux sens ; distribution en continuation
+      // seulement dans le sens daily ou daily neutre, sinon
+      // contraire nommé non tradé. Flux, Sniper, Risk,
+      // auto-correction et consensus annonce s'appliquent ensuite.
+      if (goldInfo.signal === "NO_TRADE" && phasesOr.candidat && !posRobotOr.ouverte) {
+        const c = phasesOr.candidat;
+        if (c.type === "DISTRIBUTION" && tendanceDaily.sensAutorise && c.sens !== tendanceDaily.sensAutorise) {
+          goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | Distribution ${c.timeframe} ${c.sens} contraire à la tendance daily ${motTendanceDaily} (${tendanceDaily.sensAutorise} seulement) : non tradée.` };
+        } else {
+          goldInfo = { ...goldInfo, signal: c.sens, entry: c.entry, sl: c.sl, tp: c.tp,
+            score: c.scorePct, scorePctOverride: c.scorePct, phaseTrade: c,
+            phase: c.type === "MANIPULATION" ? "Manipulation" : "Distribution",
+            reason: `${c.raison} | ${phasesOr.texte}` };
+        }
+      } else if (phasesOr.candidat && posRobotOr.ouverte) {
+        goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | Candidat ${phasesOr.candidat.type.toLowerCase()} ${phasesOr.candidat.timeframe} ${phasesOr.candidat.sens} non doublé : une position robot XAUUSD est déjà ouverte.` };
+      }
+      if (texteFermetureManipulation) goldInfo = { ...goldInfo, reason: `${goldInfo.reason} | ${texteFermetureManipulation}` };
+      goldInfo = { ...goldInfo, phasesAmd: phasesOr, reason: goldInfo.reason.includes("Phases AMD M5/M15/H1") ? goldInfo.reason : `${goldInfo.reason} | ${phasesOr.texte}` };
       // Tendance daily affichée à chaque cycle dans la raison de
       // décision (sauf si elle y est déjà, cas du refus daily).
       if (!goldInfo.reason.includes("Tendance daily")) {
@@ -1544,7 +1603,7 @@ export function RobotsProvider({ children }) {
 
       // Veto commun réel : Risk Guardian vérifie solde et pertes.
       // Prioritaire et inchangé : arrêt après 2 pertes, reprise >= 80 %.
-      const scorePctOr = goldInfo.score == null ? null : goldInfo.ictPetitTrade ? goldInfo.score : (goldInfo.score / 125) * 100;
+      const scorePctOr = goldInfo.scorePctOverride ?? (goldInfo.score == null ? null : goldInfo.ictPetitTrade ? goldInfo.score : (goldInfo.score / 125) * 100);
       const risque = await vetoRisque(scorePctOr);
 
       // Auto-correction encadrée (2026-12-29, demande d'Ariirai) :
@@ -1555,8 +1614,8 @@ export function RobotsProvider({ children }) {
       // robot uniquement : la prise manuelle n'est jamais bloquée.
       let texteCorrectionOr = "";
       if (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") {
-        const strategieOr = goldInfo.ictPetitTrade ? "ICT GOLD PETIT TRADE" : "AMD + ICT GOLD";
-        const seuilBaseOr = goldInfo.ictPetitTrade ? 70 : 68; // ICT 70/100, AMD 85/125
+        const strategieOr = goldInfo.phaseTrade ? `AMD ${goldInfo.phaseTrade.type} ${goldInfo.phaseTrade.timeframe}` : goldInfo.ictPetitTrade ? "ICT GOLD PETIT TRADE" : "AMD + ICT GOLD";
+        const seuilBaseOr = goldInfo.phaseTrade ? 85 : goldInfo.ictPetitTrade ? 70 : 68; // phase 85/100, ICT 70/100, AMD 85/125
         const penaliteOr = penalitePourSignal(signauxRef.current.XAUUSD, {
           symbol: "XAUUSD", strategy: strategieOr, sens: goldInfo.signal,
         });
@@ -1579,7 +1638,7 @@ export function RobotsProvider({ children }) {
       // M5 en continuation ; M5 = point d'entrée seulement)
       // quand FVG frais + order block alignés ont préparé
       // l'ouverture dans le sens du signal validé.
-      if ((goldInfo.signal === "BUY" || goldInfo.signal === "SELL")
+      if ((goldInfo.signal === "BUY" || goldInfo.signal === "SELL") && !goldInfo.phaseTrade
         && preparationOr.prete && preparationOr.sens === goldInfo.signal) {
         goldInfo = confM5Or.ok
           ? { ...goldInfo, reason: `${goldInfo.reason} | Ouverture autorisée : confirmation M5 précise passée, toutes validations existantes déjà passées.` }
@@ -1599,7 +1658,7 @@ export function RobotsProvider({ children }) {
           { nom: "Risk Guardian", sens: risque.approved ? sensSignalOr : null, preuve: `contrôle risque réel : ${risque.reason}` },
           { nom: "Data Engine", sens: dataOr.sens, preuve: `données XM ${priceData.status}, ${dataOr.preuve}` },
           { nom: "News Intelligence", sens: news.calendarConnected ? sensSignalOr : null, preuve: `contrôle calendrier réel (ne devine pas la direction) : ${news.reason}` },
-          { nom: "Liquidity Hunter", sens: sweepHunter.signal || null, preuve: sweepHunter.signal ? `sweep réel niveau ${sweepHunter.level.toFixed(2)}, il y a ${sweepHunter.age} bougie(s), retour ${sweepHunter.reclaimConfirmed ? "confirmé" : "non confirmé"}` : sweepHunter.reason },
+          { nom: "Liquidity Hunter", sens: phasesOr.candidat?.sens || sweepHunter.signal || null, preuve: sweepHunter.signal ? `sweep réel niveau ${sweepHunter.level.toFixed(2)}, il y a ${sweepHunter.age} bougie(s), retour ${sweepHunter.reclaimConfirmed ? "confirmé" : "non confirmé"}` : sweepHunter.reason },
           { nom: "Volume Sniper", sens: volumeSniperOr.sniperSignal || sensDepuisBiais(flux.sens), preuve: `${volumeSniperOr.sniperSignal ? `absorption M15 réelle : ${volumeSniperOr.sniperReason}` : `pas d'absorption sniper, flux volume estimé — XM ${flux.sens || "illisible"} (biais ${flux.biais ?? "--"}/100)`} ; ${flux.ok ? flux.texteVolumeProfile : flux.raison}` },
           { nom: "Market Intel", sens: mtfOr.coherent ? mtfOr.direction : sensDepuisBiais(indicators.trend), preuve: mtfOr.coherent ? `cohérence M15/M5/M1 réelle : ${mtfOr.reason}` : `pas de cohérence M15/M5/M1, tendance EMA H1 ${indicators.trend}` },
           { nom: "Order Flow / Stratégie", sens: sensDepuisBiais(flux.sens), preuve: `flux estimé — XM réel du cycle : ${flux.raison} ; ${flux.ok ? flux.texteVolumeProfile : "Volume Profile delta illisible ce cycle"}` },
@@ -1650,9 +1709,9 @@ export function RobotsProvider({ children }) {
         bougiesM5: candlesM5,
         strategyInfo: goldInfo,
         decision: {
-          action: goldInfo.signal === "NO_TRADE" ? "NO_TRADE" : goldInfo.ictPetitTrade ? `ICT ${goldInfo.signal}` : `AMD+ICT ${goldInfo.signal}`,
+          action: goldInfo.signal === "NO_TRADE" ? "NO_TRADE" : goldInfo.phaseTrade ? `${goldInfo.phaseTrade.type} ${goldInfo.phaseTrade.timeframe} ${goldInfo.signal}` : goldInfo.ictPetitTrade ? `ICT ${goldInfo.signal}` : `AMD+ICT ${goldInfo.signal}`,
           risk: "<= 0.50%",
-          confidence: goldInfo.score != null ? goldInfo.ictPetitTrade ? `Score ICT ${goldInfo.score}/100` : `Score AMD+ICT ${goldInfo.score}/125` : `Phase ${goldInfo.phase || "--"}`,
+          confidence: goldInfo.score != null ? goldInfo.phaseTrade ? `Score phase ${goldInfo.score}/100` : goldInfo.ictPetitTrade ? `Score ICT ${goldInfo.score}/100` : `Score AMD+ICT ${goldInfo.score}/125` : `Phase ${goldInfo.phase || "--"}`,
           veto,
         },
         cycle: {
@@ -1699,7 +1758,7 @@ export function RobotsProvider({ children }) {
         risk: { status: risque.approved ? "ok" : "veto", report: `${texteCorrectionOr ? `${risque.reason} | ${texteCorrectionOr}` : risque.reason} | ${rappelDaily}` },
         data: { status: "ok", report: `XM via Supabase ${priceData.status}, bougies 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length} M1=${candlesM1.length}${heureTahiti(derniereM5Or?.time) ? `, dernière M5 ${heureTahiti(derniereM5Or.time)} Polynésie` : ""}, prix ${priceData.price} | ${rappelDaily}` },
         news: { status: news.blocked ? "veto" : news.calendarConnected ? "ok" : "idle", report: `${news.reason} | ${rappelDaily}` },
-        liquidity: { status: liquiditeOr.ok && !candidatContraireDaily(liquiditeOr.sens) ? "ok" : "idle", report: `${liquiditeOr.texte} | ${texteHunter} | ${veilleOr.texte}` },
+        liquidity: { status: liquiditeOr.ok && !candidatContraireDaily(liquiditeOr.sens) ? "ok" : "idle", report: `${liquiditeOr.texte} | ${texteHunter} | ${veilleOr.texte} | ${phasesOr.texte}` },
         volume: flux.ok
           ? { status: volumeSniperOr.sniperSignal && !candidatContraireDaily(volumeSniperOr.sniperSignal) ? "ok" : "idle", report: `${flux.texteVolumeProfile} ; VWAP 24h=${indicators.vwap} POC 24h=${indicators.poc} | Absorption M15 (estimé — XM) : volume dernière bougie ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` }
           : { status: "idle", report: `${flux.raison} | Absorption M15 (estimé — XM) : volume ${volumeSniperOr.volumeRatio}x la moyenne${volumeSniperOr.sniperSignal ? `, ${volumeSniperOr.sniperReason} (candidat NON validé)` : ", aucune absorption sniper détectée"}. ${etiquetteVolumeDaily} Observation seulement : décision inchangée.` },
@@ -1710,7 +1769,7 @@ export function RobotsProvider({ children }) {
         strategie: flux.ok
           ? { status: goldInfo.signal === "NO_TRADE" ? "idle" : "ok", report: `Order Flow (estimé — XM) : ${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` }
           : { status: "idle", report: `${flux.raison}. ${etiquetteFluxDaily} | ${texteProxyOr(proxyOr)}${etiquetteProxyDaily} | Stratégie : ${goldInfo.reason}${goldInfo.signal === "NO_TRADE" ? ` | Dernier refus (presque-trade) : ${goldInfo.reason}` : ""}${texteCorrespondanceStrategie}` },
-        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte} | Validation H1 seule Or : ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${liquiditeOr.texte} | ${preparationOr.texte} | ${confM5Or.texte}${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + texteCorrespondanceMarket },
+        market: { status: (mtfOr.coherent && !candidatContraireDaily(mtfOr.direction)) || pointsStructureM15 > 0 || pointsZonesH1 > 0 ? "ok" : "idle", report: `${tendanceDaily.texte} | Lecture technique Or : phase AMD ${goldInfo.phase || "--"}${goldInfo.biais ? `, biais ${goldInfo.biais.toLowerCase()}` : ""}, tendance EMA H1 ${tendanceEmaOr} (EMA20 ${indicators.ema20}, EMA50 ${indicators.ema50}, EMA200 ${indicators.ema200}), RSI H1 ${indicators?.rsi14 ?? "--"}, ATR H1 ${indicators?.atr14 ?? "--"}, VWAP 24h ${indicators.vwap}, POC 24h ${indicators.poc} | ${mtfOr.reason}${texteStructureM15 ? ` | ${texteStructureM15}.` : " Structure M15 : pas de signal AMD/ICT ce cycle, confirmation non appliquée (jamais un déclencheur seul)."} | ${reperageH1.texte} | Validation H1 seule Or : ${suiviFvgOr.texte} | ${suiviObOr.texte} | ${liquiditeOr.texte} | ${preparationOr.texte} | ${confM5Or.texte}${texteZonesH1 ? ` | ${texteZonesH1}.` : " Confirmation zone H1 : pas de signal AMD/ICT ce cycle, non appliquée (jamais un déclencheur seul)."}` + ` | ${phasesOr.texte}` + texteCorrespondanceMarket },
         trailing: rapportTrailing(signauxRef.current.XAUUSD, priceData.price, 2, tendanceDaily.sensAutorise, "XAUUSD", battementRef.current),
         sniper: { status: sniperOr.ok && goldInfo.signal !== "NO_TRADE" ? "ok" : "idle", report: `${sniperOr.report} ${(goldInfo.signal === "BUY" || goldInfo.signal === "SELL") ? etiquetteDaily(goldInfo.signal, "Signal validé", Boolean(goldInfo.fusionDailyIct)) : rappelDaily}` },
       };
@@ -1757,9 +1816,10 @@ export function RobotsProvider({ children }) {
       });
       await ecrireRapportsAgents("XAUUSD", rapportsOrFusionnes);
 
-      if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")) {
+      if (!veto && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL") && !posRobotOr.ouverte) {
         await envoyerSignalValide({
-          source: goldInfo.ictPetitTrade ? "ICT GOLD PETIT TRADE" : "AMD + ICT GOLD",
+          source: goldInfo.phaseTrade ? `AMD ${goldInfo.phaseTrade.type} ${goldInfo.phaseTrade.timeframe}` : goldInfo.ictPetitTrade ? "ICT GOLD PETIT TRADE" : "AMD + ICT GOLD",
+          commentaire: goldInfo.phaseTrade ? `PHASE=${goldInfo.phaseTrade.type} TF=${goldInfo.phaseTrade.timeframe} H1_TETE=oui` : "",
           symbol: "XAUUSD",
           signal: goldInfo.signal,
           price: goldInfo.entry,
@@ -1833,6 +1893,15 @@ export function RobotsProvider({ children }) {
       // VAL rouge. Confirmation seulement : aucun score, aucun
       // seuil et aucune décision BTC ne changent ici.
       const profilBtc = calculerVolumeProfileDeltaBtc(candlesM5, priceData.price);
+      // Lecture accumulation/manipulation/distribution M5/M15/H1
+      // aussi visualisée par les agents BTC (H1 tête, M15 prépare,
+      // M5 exécute), BUY et SELL, rapports seulement : l'AMD reste
+      // Or uniquement, la décision BTC principale/petits trades
+      // et ses seuils sont inchangés.
+      const phasesBtc = analyserPhasesAmdMultiTimeframes({
+        candlesM5, candlesM15, candles1h, price: priceData.price, risqueMaxPoints: 300,
+      });
+      const posRobotBtc = positionRobotOuverte(signauxRef.current.BTCUSD, "BTCUSD", battementRef.current);
       // Order Flow BTC réel du cycle (fusion synchronisée, validée
       // le 30 décembre 2026) : imbalance 3 fois/stacked 3 et big
       // trades notables 100 000 dollars depuis les aggTrades
@@ -1879,7 +1948,7 @@ export function RobotsProvider({ children }) {
       } else {
         btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | Grande occasion principale validée : entrée directe prioritaire, petit trade BTC en attente ce cycle.` };
       }
-      btcInfo = { ...btcInfo, reason: `${btcInfo.reason} | ${profilBtc.texte} | ${suiviFvgBtc.texte} | ${suiviObBtc.texte} | ${preparationBtc.texte} | ${confM5Btc.texte}`, suiviFvg: suiviFvgBtc, suiviOb: suiviObBtc, preparationOuverture: preparationBtc, confirmationM5: confM5Btc, volumeProfile: profilBtc };
+      btcInfo = { ...btcInfo, phasesLecture: phasesBtc, reason: `${btcInfo.reason} | Lecture phases BTC M5/M15/H1 (rapport seulement, AMD Or uniquement) : ${phasesBtc.texte} | ${profilBtc.texte} | ${suiviFvgBtc.texte} | ${suiviObBtc.texte} | ${preparationBtc.texte} | ${confM5Btc.texte}`, suiviFvg: suiviFvgBtc, suiviOb: suiviObBtc, preparationOuverture: preparationBtc, confirmationM5: confM5Btc, volumeProfile: profilBtc };
       const strategieBtcNom = btcInfo.btcPetitTrade && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")
         ? "BTC PETIT TRADE"
         : "BTC TENDANCE CASSURE RETEST";
@@ -2076,7 +2145,7 @@ export function RobotsProvider({ children }) {
       });
 
 
-      if (!veto && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL")) {
+      if (!veto && (btcInfo.signal === "BUY" || btcInfo.signal === "SELL") && !posRobotBtc.ouverte) {
         await envoyerSignalValide({
           source: strategieBtcNom,
           symbol: "BTCUSD",
