@@ -400,14 +400,18 @@ export default function OrderFlowChart({ symbol, info, livePrice, overlay = null
   // Lignes entrée / stop-loss / take-profit étiquetées avec
   // prix, seulement si dans la fenêtre visible. Battement
   // absent/périmé ou MT5 vide = rien dessiné, rien d'inventé.
-  const position = reperes?.position || null;
-  const lignesPosition = position
-    ? [
-        { label: `Entrée ${position.sens || ""}${position.strategie ? ` ${position.strategie}` : ""}`, prix: position.entree, couleur: "#ffffff", tirets: null },
-        { label: "Stop-loss", prix: position.sl, couleur: "#ff4d6d", tirets: "8 4" },
-        { label: "Take-profit", prix: position.tp, couleur: "#22ff88", tirets: "8 4" },
-      ].filter((l) => dansFenetre(l.prix))
-    : [];
+  // Manuel en parallèle protégé (30 décembre 2026) : robot et
+  // manuel peuvent avoir chacun leur position sur le même symbole,
+  // lignes étiquetées séparément, vérité battement frais seulement.
+  const positions = reperes?.positions?.length
+    ? reperes.positions
+    : reperes?.position ? [reperes.position] : [];
+  const position = positions[0] || null;
+  const lignesPosition = positions.flatMap((pos) => [
+    { label: `Entrée ${pos.etiquette || "robot"} ${pos.sens || ""}${pos.strategie ? ` ${pos.strategie}` : ""}`, prix: pos.entree, couleur: pos.origine === "manuel" ? "#ffd166" : "#ffffff", tirets: null },
+    { label: `Stop-loss ${pos.etiquette || "robot"}`, prix: pos.sl, couleur: "#ff4d6d", tirets: "8 4" },
+    { label: `Take-profit ${pos.etiquette || "robot"}`, prix: pos.tp, couleur: "#22ff88", tirets: "8 4" },
+  ]).filter((l) => dansFenetre(l.prix));
 
   return (
     <div className="dia-panel dia-of-panel">
@@ -481,9 +485,9 @@ export default function OrderFlowChart({ symbol, info, livePrice, overlay = null
           ? "Pour l'Or, ces mêmes bulles servent de confirmation renforcée des signaux AMD/ICT (estimé — XM), jamais de déclencheur seul. Lignes PDH (rose), 50 % daily (jaune) et PDL (verte) = bougie daily de la veille ; bandes translucides = zones H1 FVG/order block les plus proches du robot (ligne pointillée = 50 % du FVG), affichées seulement si elles sont dans la fenêtre visible, sur tous les timeframes."
           : "Affichage seulement, pas un signal de trade."}
         {` Order flow, bulles et POC recalculés sur le timeframe affiché (${tf}), mêmes définitions ; changer de timeframe ne change rien à la décision du robot.`}
-        {position
-          ? ` Position ouverte du robot (mémoire des signaux, signal ${position.id}) : ligne blanche = entrée ${position.sens || ""}, rouge = stop-loss, verte = take-profit, prix étiquetés, visibles sur tous les timeframes si dans la fenêtre.`
-          : " Aucune position ouverte dans la mémoire des signaux : aucune ligne de position dessinée."}
+        {positions.length
+          ? ` Position(s) MT5 confirmée(s) par battement frais : ${positions.map((pos) => `${pos.etiquette || "robot"} ${pos.sens || ""} signal ${pos.id}`).join(" ; ")} : entrée robot blanche, entrée manuel jaune, rouge = stop-loss, verte = take-profit, prix étiquetés robot/manuel, visibles sur tous les timeframes si dans la fenêtre.`
+          : " Aucune position MT5 confirmée par battement frais : aucune ligne de position dessinée."}
         {estOr && tf === "D1" && data.noteDaily ? ` ${data.noteDaily}` : ""}
         {!estOr && tf === "D1" ? " Daily BTC : bougies journalières Binance (journée UTC)." : ""}
       </div>

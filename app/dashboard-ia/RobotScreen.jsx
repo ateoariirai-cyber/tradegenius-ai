@@ -191,7 +191,7 @@ export default function RobotScreen({ symbol }) {
         sl: manualSL ? Number(manualSL) : null,
         tp: manualTP ? Number(manualTP) : null,
       });
-      setManualMessage(`🖐️ Signal manuel ${side} envoyé à l'exécuteur pour ${symbol}, en attente de ses contrôles (compte démo, risque, position). Vérifie la fenêtre de l'exécuteur et MT5.`);
+      setManualMessage(`🖐️ Signal manuel ${side} envoyé à l'exécuteur pour ${symbol}, en parallèle du robot, en attente de ses contrôles (compte démo, risque manuel ≤ 3 $, total ouvert ≤ 6 $, une manuelle par symbole). Vérifie la fenêtre de l'exécuteur et MT5.`);
       setManualConfirm(false);
     } catch (err) {
       setManualMessage(`❌ Erreur : ${err.message}`);
@@ -414,7 +414,7 @@ export default function RobotScreen({ symbol }) {
             className="dia-manuel-overlay"
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
-            title={`Prise manuelle ${estOr ? "Or" : "BTC"} : SL/TP automatiques, risque plafonné à 3 $, confirmation obligatoire avant envoi, décision d'Ariirai sans accord des 9 agents`}
+            title={`Prise manuelle ${estOr ? "Or" : "BTC"} en parallèle du robot : SL/TP automatiques, risque manuel plafonné à 3 $, total ouvert robot + manuel plafonné à 6 $, confirmation obligatoire avant envoi, décision d'Ariirai sans accord des 9 agents`}
           >
             <span className="dia-manuel-overlay-titre">🎯 {symbol} {robot.livePrice ? robot.livePrice.toFixed(2) : "--"}</span>
             <label className="dia-manuel-overlay-confirm">
@@ -427,7 +427,7 @@ export default function RobotScreen({ symbol }) {
             <button type="button" className="dia-manuel-overlay-btn dia-manuel-overlay-sell" disabled={!manualConfirm || manualSending} onClick={() => handleManualTrade("SELL")}>
               {manualSending ? "⏳" : "SELL"}
             </button>
-            <span className="dia-manuel-overlay-note">SL/TP auto · risque ≤ 3 $</span>
+            <span className="dia-manuel-overlay-note">SL/TP auto · manuel ≤ 3 $ · total ≤ 6 $</span>
             {manualMessage && <span className="dia-manuel-overlay-msg">{manualMessage}</span>}
           </div>
         )}
