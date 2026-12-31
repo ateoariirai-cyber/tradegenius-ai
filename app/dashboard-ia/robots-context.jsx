@@ -1202,6 +1202,14 @@ export function RobotsProvider({ children }) {
     // signal robot, ni l'inverse (validé le 30 décembre 2026).
     const cleAntiDoublon = `${sig.symbol}|${sig.source === "MANUAL" ? "MANUAL" : "ROBOT"}`;
     if (lastSignalKeyRef.current[cleAntiDoublon] === signalKey) return;
+    if (sig.source !== "MANUAL") {
+      const facteur = sig.symbol === "BTCUSD" ? 0.01 : 1;
+      const risqueUsd = Math.abs(Number(sig.price) - Number(sig.sl)) * facteur;
+      const ratio = Math.abs(Number(sig.tp) - Number(sig.price)) / Math.abs(Number(sig.price) - Number(sig.sl));
+      if (!(risqueUsd > 0) || risqueUsd > 3 || !(ratio >= 1.5)) {
+        throw new Error(`Signal robot non envoyé : risque ${risqueUsd.toFixed(2)} USD / ratio 1:${ratio.toFixed(2)} hors garde-fous argent (3 USD, 1:1,5)`);
+      }
+    }
     const { error } = await supabase.from("signaux_marche").insert([{
       symbol: sig.symbol,
       strategy: sig.source,
@@ -1359,14 +1367,12 @@ export function RobotsProvider({ children }) {
         return;
       }
 
-      const indicators = calculateAllIndicators(candles1h);
-      if (indicators?.error || indicators?.vwap == null || indicators?.poc == null) {
-        patchRobot(ROBOT_OR, {
-          strategyInfo: { signal: "NO_TRADE", reason: "Indicateurs Or incomplets (bougies 1h ou volumes XM insuffisants pour VWAP/POC)" },
-          decision: { action: "NO_TRADE", risk: "<= 0.50%", confidence: "--", veto: true },
-        });
-        return;
-      }
+      const indicatorsBruts = calculateAllIndicators(candles1h);
+      // VWAP/POC absents = lecture absente nommée, pas arrêt total :
+      // AMD/ICT/agents travaillent avec ce qui est réel.
+      const indicators = indicatorsBruts?.error
+        ? { trend: "NEUTRAL", ema20: priceData.price, ema50: priceData.price, ema200: priceData.price, rsi14: null, atr14: null, vwap: null, poc: null }
+        : indicatorsBruts;
       // Hiérarchie validée par Ariirai le 30 décembre 2026 :
       // 1. daily confirme la tendance (sens autorisé), 2. H1
       // repère liquidité/FVG/order blocks valides dans ce sens,
@@ -1800,7 +1806,7 @@ export function RobotsProvider({ children }) {
       // juge, inchangé. ICT exceptionnel contre daily déjà validé
       // garde son sens. Aucun critère baissé quand les agents ne
       // sont pas d'accord ; exécution rapide quand ils le sont.
-      const sensAutoriseRolesOr = (goldInfo.fusionDailyIct || goldInfo.opportuniteAgent)
+      const sensAutoriseRolesOr = (goldInfo.fusionDailyIct || goldInfo.opportuniteAgent || goldInfo.phaseTrade?.type === "MANIPULATION")
         && (goldInfo.signal === "BUY" || goldInfo.signal === "SELL")
         ? goldInfo.signal : tendanceDaily.sensAutorise;
       const verdictRolesOr = news.blocked ? null : verdictHorsAnnonce({
