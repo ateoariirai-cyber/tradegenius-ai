@@ -49,6 +49,7 @@ import { chargerOrderFlowBtc } from "../../lib/btc-orderflow";
 import { analyserPhasesAmdMultiTimeframes } from "../../lib/amd-phases-multitimeframe";
 import { verdictHorsAnnonce, ligneMesureDecision, TEXTE_VOIX_UNIQUES_OR } from "../../lib/decision-roles";
 import { tendanceExplicite, refusContreTendance } from "../../lib/tendance-explicite";
+import { RISQUE_PREVU_ROBOT_MAX_USD, evaluerPlafondJournalier, ligneJournalFermeture } from "../../lib/plafonds-capital";
 
 export const ROBOT_OR = "XAUUSD";
 export const ROBOT_BTC = "BTCUSD";
@@ -721,13 +722,15 @@ function stopInvalidationProche({ entree, sens, candlesM5, risqueParPoint, extre
       Math.abs(Number(c.high) - Number(p.close)), Math.abs(Number(c.low) - Number(p.close))));
   }
   const atr = trs.length >= 5 ? trs.reduce((a, x) => a + x, 0) / trs.length : null;
-  const distanceMax = 3 / risqueParPoint;
+  // 1er janvier 2027 : distance plafonnée au risque PRÉVU robot
+  // 2,50 USD, marge glissement/spread sous plafond réel 3 USD.
+  const distanceMax = RISQUE_PREVU_ROBOT_MAX_USD / risqueParPoint;
   if (!(atr > 0)) {
     return { ok: false, raison: `stop d'invalidation proche non valide : ATR M5 illisible (${trs.length} bougie(s) M5 fermée(s) exploitable(s)), pas de stop inventé` };
   }
   const distanceBrute = 0.75 * atr;
   if (distanceBrute > distanceMax * 2) {
-    return { ok: false, atr, raison: `stop d'invalidation proche non valide : volatilité M5 vraiment excessive, 0,75 x ATR M5 = ${fmt(distanceBrute)} > 2 x plafond risque ${fmt(distanceMax * 2)} (plafond ${fmt(distanceMax)} pour 3 USD au lot minimum), stop plafonné à moins de la moitié du bruit M5, pending refusé nommé plutôt que stop dans le bruit` };
+    return { ok: false, atr, raison: `stop d'invalidation proche non valide : volatilité M5 vraiment excessive, 0,75 x ATR M5 = ${fmt(distanceBrute)} > 2 x plafond risque ${fmt(distanceMax * 2)} (plafond ${fmt(distanceMax)} pour 2,50 USD de risque prévu au lot minimum, marge sous plafond réel 3 USD), stop plafonné à moins de la moitié du bruit M5, pending refusé nommé plutôt que stop dans le bruit` };
   }
   const plafonnee = distanceBrute > distanceMax;
   const distance = Math.min(Math.max(distanceBrute, distanceMax * 0.8), distanceMax);
@@ -737,7 +740,7 @@ function stopInvalidationProche({ entree, sens, candlesM5, risqueParPoint, extre
     if (sens === "BUY" ? extreme < entree && extreme > sl : extreme > entree && extreme < sl) sl = extreme;
   }
   return { ok: true, sl, atr, distance: Math.abs(entree - sl),
-    texte: `stop d'invalidation proche ${fmt(sl)} juste au-delà du 50 % contre le sens (0,75 x ATR M5 ${fmt(atr)} = ${fmt(distanceBrute)}${plafonnee ? ` plafonné à ${fmt(distanceMax)} au lieu de refuser pour ${fmt(distanceBrute - distanceMax)}` : ""}, écart ${fmt(Math.abs(entree - sl))} <= plafond ${fmt(distanceMax)} pour 3 USD${Number.isFinite(Number(extremeZone)) ? `, extrême de zone lointain ${fmt(extremeZone)} non utilisé comme stop` : ""})` };
+    texte: `stop d'invalidation proche ${fmt(sl)} juste au-delà du 50 % contre le sens (0,75 x ATR M5 ${fmt(atr)} = ${fmt(distanceBrute)}${plafonnee ? ` plafonné à ${fmt(distanceMax)} au lieu de refuser pour ${fmt(distanceBrute - distanceMax)}` : ""}, écart ${fmt(Math.abs(entree - sl))} <= plafond ${fmt(distanceMax)} pour 2,50 USD de risque prévu${Number.isFinite(Number(extremeZone)) ? `, extrême de zone lointain ${fmt(extremeZone)} non utilisé comme stop` : ""})` };
 }
 
 // Préparation d'ouverture : FVG frais suivi + order block en
@@ -775,7 +778,7 @@ function preparationOuverture({ suiviFvg, suiviOb, price, decimales = 2, etiquet
   return {
     prete: true, sens, entree, stop, objectif, risqueUsd,
     fvgMilieu: fvg.milieu, obMilieu: ob.milieu, ecartEntreeStop: risqueDistance, fvgTimeframe: fvg.timeframe,
-    texte: `Ouverture préparée ${etiquette} ${sens}, recalculée à chaque cycle de 10 s pour ouvrir vite dès la confirmation, en attente confirmation M5 (mèche aux 50 % du FVG ${fmt(fvg.milieu)} ou de l'order block ${fmt(ob.milieu)}, puis deuxième bougie M5 en continuation ; le M5 est le point d'entrée seulement, il ne décide pas du sens) : FVG ${fvg.timeframe} frais + order block ${ob.timeframe} ${suiviOb.etat === "formation" ? "en formation" : "confirmé"} du même sens, entrée envisagée ${fmt(entree)} (50 % du FVG), ${stopProche.texte}, écart entrée-stop ${fmt(risqueDistance)}, objectif envisagé ${fmt(objectif)} (ratio 1:1,8), risque estimé ${risqueUsd.toFixed(2)} USD ≤ 3 USD, prix ${fmt(price)}${liquidite ? ` ; validation H1 seule Or : FVG H1 + order block H1 + liquidité H1 alignés (${liquidite.texte}), M15 prépare seulement` : ""}. Sans confirmation M5 précise et validations existantes, pas d'ouverture.`,
+    texte: `Ouverture préparée ${etiquette} ${sens}, recalculée à chaque cycle de 10 s pour ouvrir vite dès la confirmation, en attente confirmation M5 (mèche aux 50 % du FVG ${fmt(fvg.milieu)} ou de l'order block ${fmt(ob.milieu)}, puis deuxième bougie M5 en continuation ; le M5 est le point d'entrée seulement, il ne décide pas du sens) : FVG ${fvg.timeframe} frais + order block ${ob.timeframe} ${suiviOb.etat === "formation" ? "en formation" : "confirmé"} du même sens, entrée envisagée ${fmt(entree)} (50 % du FVG), ${stopProche.texte}, écart entrée-stop ${fmt(risqueDistance)}, objectif envisagé ${fmt(objectif)} (ratio 1:1,8), risque prévu estimé ${risqueUsd.toFixed(2)} USD ≤ 2,50 USD, prix ${fmt(price)}${liquidite ? ` ; validation H1 seule Or : FVG H1 + order block H1 + liquidité H1 alignés (${liquidite.texte}), M15 prépare seulement` : ""}. Sans confirmation M5 précise et validations existantes, pas d'ouverture.`,
   };
 }
 
@@ -796,8 +799,8 @@ function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, s
     if (!c || (c.signal !== "BUY" && c.signal !== "SELL")) return;
     const risqueDistance = Math.abs(c.entry - c.sl);
     const risqueUsd = risqueDistance * risqueParPoint;
-    if (!(risqueDistance > 0) || risqueUsd > 3) {
-      refus.push(`${c.agentDeclencheur} ${c.signal} non entamé : stop trop loin pour 3 USD (entrée ${fmt(c.entry)}, stop ${fmt(c.sl)}, écart ${fmt(risqueDistance)}, risque estimé ${risqueUsd.toFixed(2)} USD > 3 USD au lot minimum)`);
+    if (!(risqueDistance > 0) || risqueUsd > RISQUE_PREVU_ROBOT_MAX_USD) {
+      refus.push(`${c.agentDeclencheur} ${c.signal} non entamé : stop trop loin pour 2,50 USD de risque prévu (entrée ${fmt(c.entry)}, stop ${fmt(c.sl)}, écart ${fmt(risqueDistance)}, risque prévu estimé ${risqueUsd.toFixed(2)} USD > 2,50 USD au lot minimum, marge glissement sous plafond réel 3 USD)`);
       return;
     }
     const tp = c.tp ?? (c.signal === "BUY" ? c.entry + 1.8 * risqueDistance : c.entry - 1.8 * risqueDistance);
@@ -848,7 +851,7 @@ function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, s
   // raison d'avance, pending limite au 50 % avant le mouvement,
   // sans attendre le rejet confirmé, si Volume Profile cohérent
   // (BUY en discount sous POC et au-dessus VAL ; SELL en premium
-  // au-dessus POC et sous VAH), risque <= 3 USD, ratio >= 1,5.
+  // au-dessus POC et sous VAH), risque prévu <= 2,50 USD, ratio >= 1,5.
   // Flux fortement contraire fait chuter le score sous le seuil,
   // refus nommé. Liquidité H1 contraire nommée, pas veto : un
   // sweep haut explique justement le retracement vers un FVG BUY.
@@ -946,7 +949,7 @@ function opportuniteAgentFusionnee({ etiquette, preparation, confM5, suiviFvg, s
     agentDeclencheur: c.agentDeclencheur, pendingRetracement: Boolean(c.pendingRetracement), pendingH1Fvg50: Boolean(c.pendingH1Fvg50),
     score: c.score, entry: Number(c.entry.toFixed(decimales)), sl: Number(c.sl.toFixed(decimales)),
     tp: Number(c.tp.toFixed(decimales)), rr: Number(c.rr.toFixed(2)),
-    reason: `AGENT_DECLENCHEUR=${c.agentDeclencheur} | ${etiquette} ${c.signal} score ${c.score}/100${c.contre ? ` contre tendance ${tendance?.etiquette || "principale"}, seuil renforcé 85 franchi, conditions complètes` : ""} : ${c.notes.join(" ; ")}. Entrée ${fmt(c.entry)}${c.pendingRetracement ? ` (pending MT5 ${c.pendingH1Fvg50 ? "60" : "15"} min${c.pendingH1Fvg50 ? ", PENDING_H1_FVG50=1" : ""})` : " immédiate"}, stop ${fmt(c.sl)}, objectif ${fmt(c.tp)} ratio 1:${c.rr.toFixed(2)}, risque estimé ${c.risqueUsd.toFixed(2)} USD <= 3 USD, heure Tahiti ${heure}. Position démo d'apprentissage : résultat et leçon auto-correction journalisés après fermeture, break-even 50 % vers objectif et trailing 65 % existants protègent si ça avance, aucune promesse de gain.`,
+    reason: `AGENT_DECLENCHEUR=${c.agentDeclencheur} | ${etiquette} ${c.signal} score ${c.score}/100${c.contre ? ` contre tendance ${tendance?.etiquette || "principale"}, seuil renforcé 85 franchi, conditions complètes` : ""} : ${c.notes.join(" ; ")}. Entrée ${fmt(c.entry)}${c.pendingRetracement ? ` (pending MT5 ${c.pendingH1Fvg50 ? "60" : "15"} min${c.pendingH1Fvg50 ? ", PENDING_H1_FVG50=1" : ""})` : " immédiate"}, stop ${fmt(c.sl)}, objectif ${fmt(c.tp)} ratio 1:${c.rr.toFixed(2)}, risque prévu estimé ${c.risqueUsd.toFixed(2)} USD <= 2,50 USD, heure Tahiti ${heure}. Position démo d'apprentissage : résultat et leçon auto-correction journalisés après fermeture, break-even 50 % vers objectif et trailing 65 % existants protègent si ça avance, aucune promesse de gain.`,
   };
 }
 
@@ -1095,6 +1098,10 @@ export function RobotsProvider({ children }) {
   const amdSessionRef = useRef(null);
   const ictJourRef = useRef({ date: null, count: 0 });
   const fermetureManipulationRef = useRef(new Set());
+  // Journal complet des fermetures (1er janvier 2027) : ids déjà
+  // vus par symbole, null tant que le premier chargement n'a pas
+  // marqué l'historique (pas de réécriture du passé en base).
+  const fermeturesVuesRef = useRef({ XAUUSD: null, BTCUSD: null });
 
   useEffect(() => { controlsRef.current = agentControls; }, [agentControls]);
   useEffect(() => { balanceRef.current = xmBalance; }, [xmBalance]);
@@ -1140,6 +1147,29 @@ export function RobotsProvider({ children }) {
     } else {
       signauxRef.current[symbol] = data || [];
       patchRobot(symbol, { signauxError: "", signaux: data || [] });
+      // Journal complet de chaque NOUVELLE fermeture détectée :
+      // entrée, SL, TP, sortie, pnl, heures Tahiti, raison,
+      // agent/stratégie, score, dans agent_reports
+      // (agent_id=journal_fermeture). L'historique déjà fermé au
+      // premier chargement est marqué vu sans réécriture, pour ne
+      // pas gonfler Supabase ; l'exécuteur PC journalise en plus
+      // le détail MT5 (lot, ticket) à la fermeture.
+      const fermes = (data || []).filter((s) => s.closed_at && s.pnl != null);
+      if (fermeturesVuesRef.current[symbol] == null) {
+        fermeturesVuesRef.current[symbol] = new Set(fermes.map((s) => s.id));
+      } else {
+        for (const s of fermes) {
+          if (fermeturesVuesRef.current[symbol].has(s.id)) continue;
+          fermeturesVuesRef.current[symbol].add(s.id);
+          supabase.from("agent_reports").insert([{
+            agent_id: "journal_fermeture",
+            agent_name: "Journal fermeture",
+            symbol,
+            status: Number(s.pnl) < 0 ? "veto" : "ok",
+            report: ligneJournalFermeture(s),
+          }]).then(() => {}, () => {});
+        }
+      }
     }
     const compter = async (typeSignal) => {
       let q = supabase
@@ -1337,12 +1367,30 @@ export function RobotsProvider({ children }) {
     // signal robot, ni l'inverse (validé le 30 décembre 2026).
     const cleAntiDoublon = `${sig.symbol}|${sig.source === "MANUAL" ? "MANUAL" : "ROBOT"}`;
     if (lastSignalKeyRef.current[cleAntiDoublon] === signalKey) return;
+    let textePlafond = "";
     if (sig.source !== "MANUAL") {
       const facteur = sig.symbol === "BTCUSD" ? 0.01 : 1;
       const risqueUsd = Math.abs(Number(sig.price) - Number(sig.sl)) * facteur;
       const ratio = Math.abs(Number(sig.tp) - Number(sig.price)) / Math.abs(Number(sig.price) - Number(sig.sl));
-      if (!(risqueUsd > 0) || risqueUsd > 3 || !(ratio >= 1.5)) {
-        throw new Error(`Signal robot non envoyé : risque ${risqueUsd.toFixed(2)} USD / ratio 1:${ratio.toFixed(2)} hors garde-fous argent (3 USD, 1:1,5)`);
+      if (!(risqueUsd > 0) || risqueUsd > RISQUE_PREVU_ROBOT_MAX_USD || !(ratio >= 1.5)) {
+        const refus = `Signal robot non envoyé : risque prévu ${risqueUsd.toFixed(2)} USD / ratio 1:${ratio.toFixed(2)} hors garde-fous argent (risque prévu robot max 2,50 USD, marge glissement sous plafond réel 3 USD, ratio 1:1,5)`;
+        await ecrireRapportAgent("risk_guardian", "Risk Guardian", sig.symbol, "veto", refus);
+        throw new Error(refus);
+      }
+      // Plafond journalier 6 USD/24 h comptant aussi le risque des
+      // positions robot déjà ouvertes Or + BTC ensemble, avant
+      // d'ouvrir (1er janvier 2027, correction du 7,34 USD).
+      // Refus nommé et journalisé ; manuel jamais bloqué ici.
+      const plafond = evaluerPlafondJournalier({
+        signauxParSymbole: signauxRef.current,
+        battement: battementRef.current,
+        nouveauRisqueUsd: risqueUsd,
+      });
+      textePlafond = plafond.texte;
+      if (!plafond.ok) {
+        const refus = `Signal robot ${sig.symbol} ${sig.signal} non envoyé : ${plafond.texte}`;
+        await ecrireRapportAgent("risk_guardian", "Risk Guardian", sig.symbol, "veto", refus);
+        throw new Error(refus);
       }
     }
     const { error } = await supabase.from("signaux_marche").insert([{
@@ -1353,12 +1401,12 @@ export function RobotsProvider({ children }) {
       stop_loss: sig.sl,
       take_profit: sig.tp,
       status: "VALIDATED",
-      commentaire_ia: `Auto-validé par ${sig.source} — ${sig.symbol} ${sig.signal} à ${sig.price} SCORE_PCT=${sig.scorePct != null ? Math.round(sig.scorePct) : ""}${sig.commentaire ? ` | ${sig.commentaire}` : ""}`,
+      commentaire_ia: `Auto-validé par ${sig.source} — ${sig.symbol} ${sig.signal} à ${sig.price} SCORE_PCT=${sig.scorePct != null ? Math.round(sig.scorePct) : ""}${textePlafond ? ` | PLAFONDS=${textePlafond}` : ""}${sig.commentaire ? ` | ${sig.commentaire}` : ""}`,
     }]);
     if (error) throw error;
     lastSignalKeyRef.current[cleAntiDoublon] = signalKey;
     chargerSignaux(sig.symbol);
-  }, [chargerSignaux]);
+  }, [chargerSignaux, ecrireRapportAgent]);
 
   const agentArrete = useCallback((id) => controlsRef.current[id] === false, []);
 
@@ -2239,7 +2287,7 @@ export function RobotsProvider({ children }) {
       // Or uniquement, la décision BTC principale/petits trades
       // et ses seuils sont inchangés.
       const phasesBtc = analyserPhasesAmdMultiTimeframes({
-        candlesM5, candlesM15, candles1h, price: priceData.price, risqueMaxPoints: 300,
+        candlesM5, candlesM15, candles1h, price: priceData.price, risqueMaxPoints: 250,
       });
       const posRobotBtc = positionRobotOuverte(signauxRef.current.BTCUSD, "BTCUSD", battementRef.current);
       // Order Flow BTC réel du cycle (fusion synchronisée, validée
@@ -2474,7 +2522,7 @@ export function RobotsProvider({ children }) {
         veto = !risque.approved || btcInfo.signal === "NO_TRADE";
       }
       const rapportsBtc = {
-        risk: { status: risque.approved ? "ok" : "veto", report: `${texteCorrectionBtc ? `${risque.reason} | ${texteCorrectionBtc}` : risque.reason} Risque plafonné à 3 USD robot et 3 USD manuel, total ouvert 6 USD, une position robot et une manuelle en parallèle par symbole, arrêt après 2 pertes : principale et petit trade BTC sous les mêmes protections, manuel jamais bloqué par les agents.` },
+        risk: { status: risque.approved ? "ok" : "veto", report: `${texteCorrectionBtc ? `${risque.reason} | ${texteCorrectionBtc}` : risque.reason} Risque prévu robot plafonné à 2,50 USD (marge glissement sous plafond réel 3 USD) et 3 USD manuel, total ouvert 6 USD, plafond 6 USD/24 h comptant les positions robot ouvertes Or+BTC, une position robot et une manuelle en parallèle par symbole, arrêt après 2 pertes : principale et petit trade BTC sous les mêmes protections, manuel jamais bloqué par les agents.` },
         data: { status: "ok", report: `Binance ${priceData.status}, bougies H4=${candles4h.length} 1h=${candles1h.length} M15=${candlesM15.length} M5=${candlesM5.length}${heureTahiti(candlesM5[candlesM5.length - 1]?.time) ? `, dernière M5 ${heureTahiti(candlesM5[candlesM5.length - 1].time)} Polynésie` : ""}, prix ${priceData.price.toFixed(0)}.${deltaM15Btc}` },
         news: { status: newsBtc.blocked ? "veto" : newsBtc.calendarConnected ? "ok" : "idle", report: `${newsBtc.reason} Pendant une annonce USD à fort impact : trade BTC seulement si consensus 9/9 même direction + score renforcé ≥ 85/100, sinon NO_TRADE.` },
         regime: { status: btcInfo.regime && btcInfo.regime !== "NEUTRE" ? "ok" : "idle", report: `${tendanceBtc.texte} Régime H4 ${btcInfo.regime ? btcInfo.regime.toLowerCase() : "--"} : sens principal ${btcInfo.regime === "HAUSSIER" ? "BUY" : btcInfo.regime === "BAISSIER" ? "SELL" : "aucun (neutre, pas de trade)"}. Stratégie principale tendance/cassure/retest prioritaire ; petit trade contre-tendance seulement exceptionnel et très prudent (score >= 85/100, toutes conditions).${rappelPetitBtc}` },
